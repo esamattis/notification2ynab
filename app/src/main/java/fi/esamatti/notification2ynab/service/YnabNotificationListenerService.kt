@@ -6,6 +6,7 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import fi.esamatti.notification2ynab.Notification2YnabApp
 import fi.esamatti.notification2ynab.data.model.NotificationPayload
+import fi.esamatti.notification2ynab.domain.MojibakeFixer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -16,7 +17,8 @@ import kotlinx.coroutines.launch
 /**
  * Android [NotificationListenerService] that captures posted notifications from monitored apps,
  * delegates them to [fi.esamatti.notification2ynab.domain.NotificationProcessor], and dismisses
- * source notifications when requested via [NotificationDismissBus].
+ * source notifications when requested via [NotificationDismissBus]. Text extras are passed through
+ * [MojibakeFixer] to repair UTF-8 text that the source app mis-decoded as Latin-1/Windows-1252.
  */
 class YnabNotificationListenerService : NotificationListenerService() {
 
@@ -63,13 +65,13 @@ class YnabNotificationListenerService : NotificationListenerService() {
         val payload = NotificationPayload(
             packageName = packageName,
             appName = resolveAppLabel(packageName),
-            title = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString(),
-            text = extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString(),
-            bigText = extras?.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString(),
-            subText = extras?.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString(),
-            infoText = extras?.getCharSequence(Notification.EXTRA_INFO_TEXT)?.toString(),
-            summaryText = extras?.getCharSequence(Notification.EXTRA_SUMMARY_TEXT)?.toString(),
-            tickerText = notification.tickerText?.toString(),
+            title = MojibakeFixer.fix(extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()),
+            text = MojibakeFixer.fix(extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()),
+            bigText = MojibakeFixer.fix(extras?.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()),
+            subText = MojibakeFixer.fix(extras?.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()),
+            infoText = MojibakeFixer.fix(extras?.getCharSequence(Notification.EXTRA_INFO_TEXT)?.toString()),
+            summaryText = MojibakeFixer.fix(extras?.getCharSequence(Notification.EXTRA_SUMMARY_TEXT)?.toString()),
+            tickerText = MojibakeFixer.fix(notification.tickerText?.toString()),
             channelId = notification.channelId,
             category = notification.category,
             groupKey = sbn.groupKey,
