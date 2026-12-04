@@ -33,6 +33,13 @@ class NotificationRegexTest {
     }
 
     @Test
+    fun `skips group names that appear only inside a comments-mode comment`() {
+        val compiled = NotificationRegex.compile("""(?x)(?<amount>[0-9]+) # (?<unused>x)""")
+        val captures = NotificationRegex.findCaptures(compiled, "123")
+        assertEquals(mapOf("amount" to "123"), captures)
+    }
+
+    @Test
     fun `supports unicode case-insensitive matching`() {
         val compiled = NotificationRegex.compile("""(?<payee>äijälä) (?<amount>[0-9,]+)""", ignoreCase = true)
         val captures = NotificationRegex.findCaptures(compiled, "K-Market ÄIJÄLÄ 2,00 EUR")

@@ -89,13 +89,18 @@ object NotificationRegex {
 
     /**
      * Extracts all non-null named capture values for [groupNames] from a [matcher] that has
-     * already matched.
+     * already matched. Names the pattern does not define (e.g. a `(?<name>...)` found by the
+     * scanner inside an `(?x)` comment) are skipped instead of throwing.
      */
     fun extractCaptures(matcher: Matcher, groupNames: Collection<String>): Map<String, String> {
         if (groupNames.isEmpty()) return emptyMap()
         val captures = LinkedHashMap<String, String>(groupNames.size)
         for (name in groupNames) {
-            val value = matcher.group(name)
+            val value = try {
+                matcher.group(name)
+            } catch (_: IllegalArgumentException) {
+                null
+            }
             if (value != null) {
                 captures[name] = value
             }
