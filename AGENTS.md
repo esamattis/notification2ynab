@@ -25,3 +25,15 @@ Android app (`fi.esamatti.notification2ynab`) built with Kotlin, Jetpack Compose
 ./gradlew testDebugUnitTest
 ./gradlew assembleDebug
 ```
+
+### Signed release builds
+
+`scripts/build-release.sh` builds a release APK signed with the real release key, the same key CI signs GitHub releases with. It reads the keystore password from the emsecrets secret `ANDROID_KEYSTORE_PASSWORD` (the key password is the same) and expects the keystore at `release.keystore` in the repo root, which is git-ignored and must never be committed. Override with `ANDROID_KEYSTORE_PATH` and `ANDROID_KEY_ALIAS`. It prints the signing certificate; the SHA-256 must be `F0:22:9A:64:50:D8:7C:FE:85:08:E9:E4:81:3E:7E:44:B7:44:7D:36:EF:5C:85:95:59:FA:87:44:9D:1A:6A:54`.
+
+```bash
+scripts/build-release.sh
+```
+
+Without the signing environment variables, `./gradlew assembleRelease` signs with the local debug key; such APKs are for local testing only and cannot update a released install.
+
+Publishing releases goes through the `make-release` skill, not local builds.
