@@ -391,5 +391,10 @@ class TestNotificationViewModel(
                 message = "Notification #${outcome.notificationId} was not found.",
                 isError = true,
             )
+
+            is ProcessOutcome.AlreadyImported -> PipelineOutcomeBanner(
+                message = "Notification #${outcome.notificationId} was already imported.",
+                isError = true,
+            )
         }
 }

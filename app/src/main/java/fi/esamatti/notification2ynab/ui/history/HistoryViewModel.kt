@@ -151,6 +151,7 @@ class HistoryViewModel(
                     is ProcessOutcome.InvalidMatch -> "Rule match invalid: ${outcome.reason}"
                     is ProcessOutcome.Duplicate -> "Marked as duplicate of #${outcome.duplicateOfId}."
                     is ProcessOutcome.NotFound -> "Notification no longer exists."
+                    is ProcessOutcome.AlreadyImported -> "Already imported to YNAB; not re-queued."
                     ProcessOutcome.IgnoredApp, ProcessOutcome.FilteredOut -> "Notification was ignored."
                 }
                 _snackbarMessages.tryEmit(message)

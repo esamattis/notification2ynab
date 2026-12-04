@@ -131,6 +131,12 @@ sealed interface ProcessOutcome {
 
     /** Reprocessing was requested for a notification ID that no longer exists in storage. */
     data class NotFound(val notificationId: Long) : ProcessOutcome
+
+    /**
+     * Reprocessing was refused because the notification already has a YNAB transaction; re-queueing
+     * it would post a second transaction.
+     */
+    data class AlreadyImported(val notificationId: Long) : ProcessOutcome
 }
 
 /**
@@ -246,11 +252,15 @@ class NotificationProcessor(
      * matched, resets it to [NotificationStatus.PENDING] and schedules a fresh YNAB import.
      *
      * Duplicate suppression is intentionally skipped because reprocessing is an explicit user
-     * retry/import action.
+     * retry/import action. Rows that are already [NotificationStatus.IMPORTED] are left untouched
+     * and return [ProcessOutcome.AlreadyImported], so a re-run can never post a second transaction.
      */
     suspend fun reprocessNotification(notificationId: Long): ProcessOutcome {
         val existing = storage.getNotificationById(notificationId)
             ?: return ProcessOutcome.NotFound(notificationId)
+        if (existing.status == NotificationStatus.IMPORTED) {
+            return ProcessOutcome.AlreadyImported(notificationId)
+        }
 
         val evaluationInput = try {
             PayloadJson.decode(existing.payloadJson).toRuleEvaluationInput(zoneId = zoneId)

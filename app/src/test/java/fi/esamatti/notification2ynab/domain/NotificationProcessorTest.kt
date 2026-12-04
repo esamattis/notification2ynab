@@ -351,6 +351,40 @@ class NotificationProcessorTest {
     }
 
     @Test
+    fun reprocessNotificationDoesNotRequeueImportedRow() = runTest {
+        val id = storage.insertNotification(
+            RecordedNotificationEntity(
+                packageName = BANK_PACKAGE,
+                appName = "My Bank",
+                title = "Card payment",
+                text = "Paid 15.00 EUR at Grocery Store",
+                bigText = null,
+                payloadJson = "{}",
+                notificationKey = "key-imported",
+                postTime = 1_700_000_000_000L,
+                receivedAt = 1_700_000_000_000L,
+                status = NotificationStatus.IMPORTED,
+                parsedAmountMilliunits = -15000L,
+                parsedPayee = "Grocery Store",
+                ynabAccountId = "acc-checking",
+                ynabTransactionId = "ynab-existing",
+                isTest = false,
+            ),
+        )
+        storage.rules += sampleRule(
+            id = 41L,
+            messageRegex = """Paid (?<amount>[0-9.,]+) EUR at (?<merchant>.+)""",
+            payeeTemplate = "{{merchant}}",
+            ynabAccountId = "acc-checking",
+            ynabAccountName = "Checking",
+        )
+
+        assertEquals(ProcessOutcome.AlreadyImported(id), processor.reprocessNotification(id))
+        assertTrue(scheduler.scheduledIds.isEmpty())
+        assertEquals(NotificationStatus.IMPORTED, storage.getNotificationById(id)!!.status)
+    }
+
+    @Test
     fun reprocessNotificationMatchesNewlyAddedRuleAndSkipsDuplicateCheck() = runTest {
         storage.monitoredApps[BANK_PACKAGE] = monitoredApp(packageName = BANK_PACKAGE)
 
