@@ -13,3 +13,5 @@ captures/
 *.ap_
 *.dex
 *.class
+*.keystore
+*.jks
