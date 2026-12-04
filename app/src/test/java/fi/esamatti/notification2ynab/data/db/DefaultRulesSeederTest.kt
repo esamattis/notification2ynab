@@ -103,21 +103,24 @@ class DefaultRulesSeederTest {
     @Test
     fun negativeExpenseAmountBecomesInflow() {
         val rule = DefaultRulesSeeder.googleWalletRule(nowMillis = 1_789_324_009_000L)
-        val result = NotificationRuleEngine.testSingleRule(
-            input = RuleEvaluationInput(
-                packageName = DefaultRulesSeeder.GOOGLE_WALLET_PACKAGE_NAME,
-                appName = DefaultRulesSeeder.GOOGLE_WALLET_APP_NAME,
-                title = "Merchant Refund",
-                message = "€-5.00 with Nordea Debit ••7494",
-                timestampMillis = Instant.parse("2026-09-13T12:06:49Z").toEpochMilli(),
-                zoneId = helsinkiZone,
-            ),
-            rule = rule,
-        )
+        // ASCII hyphen-minus and Unicode minus sign (U+2212).
+        for (message in listOf("€-5.00 with Nordea Debit ••7494", "€\u22125.00 with Nordea Debit ••7494")) {
+            val result = NotificationRuleEngine.testSingleRule(
+                input = RuleEvaluationInput(
+                    packageName = DefaultRulesSeeder.GOOGLE_WALLET_PACKAGE_NAME,
+                    appName = DefaultRulesSeeder.GOOGLE_WALLET_APP_NAME,
+                    title = "Merchant Refund",
+                    message = message,
+                    timestampMillis = Instant.parse("2026-09-13T12:06:49Z").toEpochMilli(),
+                    zoneId = helsinkiZone,
+                ),
+                rule = rule,
+            )
 
-        assertTrue(result is RuleMatchResult.Matched)
-        val matched = result as RuleMatchResult.Matched
-        assertEquals(5_000L, matched.transaction.amountMilliunits)
+            assertTrue("Expected match for '$message'", result is RuleMatchResult.Matched)
+            val matched = result as RuleMatchResult.Matched
+            assertEquals("Wrong amount for '$message'", 5_000L, matched.transaction.amountMilliunits)
+        }
     }
 
     @Test

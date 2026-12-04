@@ -23,10 +23,11 @@ object DefaultRulesSeeder {
      * - `€6.70 with Nordea Debit ••7494`
      * - `€4.49 with Bank Norwegian ••5998`
      * - `$12.50 with Visa ••1234`
-     * - `€-5.00 with Debit ••7494` (negative expense -> inflow)
+     * - `€-5.00 with Debit ••7494` / `€−5.00 with Debit ••7494` (negative expense -> inflow; ASCII
+     *   hyphen or Unicode minus)
      */
     const val GOOGLE_WALLET_MESSAGE_REGEX =
-        """^[^0-9-+]*(?<amount>-?[0-9]+(?:[.,][0-9]+)?)\s+with\s+(?<card>.+)$"""
+        """^[^-+−0-9]*(?<amount>[-−]?[0-9]+(?:[.,][0-9]+)?)\s+with\s+(?<card>.+)$"""
 
     /** Builds the starter [MonitoredAppEntity] for Google Wallet. */
     fun googleWalletApp(nowMillis: Long = System.currentTimeMillis()): MonitoredAppEntity =
