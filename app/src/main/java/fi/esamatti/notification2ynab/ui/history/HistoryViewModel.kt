@@ -399,6 +399,7 @@ class HistoryViewModel(
             parsedMemo.orEmpty().lowercase().contains(normalizedQuery) ||
             matchedRuleName.orEmpty().lowercase().contains(normalizedQuery) ||
             ynabAccountName.orEmpty().lowercase().contains(normalizedQuery) ||
+            ynabCategoryName.orEmpty().lowercase().contains(normalizedQuery) ||
             errorMessage.orEmpty().lowercase().contains(normalizedQuery)
     }
 

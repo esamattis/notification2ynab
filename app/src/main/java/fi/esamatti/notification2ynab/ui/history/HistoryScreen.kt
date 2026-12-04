@@ -604,9 +604,13 @@ private fun HistoryEntryCard(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            if (!entry.ynabAccountName.isNullOrBlank()) {
+                            val accountAndCategory = listOfNotNull(
+                                entry.ynabAccountName?.takeIf { it.isNotBlank() },
+                                entry.ynabCategoryName?.takeIf { it.isNotBlank() },
+                            ).joinToString(" · ")
+                            if (accountAndCategory.isNotEmpty()) {
                                 Text(
-                                    text = entry.ynabAccountName,
+                                    text = accountAndCategory,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -738,6 +742,7 @@ private fun HistoryDetailSheetContent(
             !entry.parsedPayee.isNullOrBlank() ||
             !entry.parsedMemo.isNullOrBlank() ||
             !entry.ynabAccountName.isNullOrBlank() ||
+            !entry.ynabCategoryName.isNullOrBlank() ||
             !entry.ynabTransactionId.isNullOrBlank()
         ) {
             HorizontalDivider()
@@ -753,6 +758,9 @@ private fun HistoryDetailSheetContent(
             }
             if (!entry.ynabAccountName.isNullOrBlank()) {
                 DetailField("YNAB Account", entry.ynabAccountName)
+            }
+            if (!entry.ynabCategoryName.isNullOrBlank()) {
+                DetailField("YNAB Category", entry.ynabCategoryName)
             }
             if (!entry.ynabTransactionId.isNullOrBlank()) {
                 DetailField("YNAB Transaction ID", entry.ynabTransactionId, monospace = true)

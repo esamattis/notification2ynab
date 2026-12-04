@@ -182,6 +182,7 @@ class YnabApiClientTest {
                           "cleared": "uncleared",
                           "approved": false,
                           "flag_color": "green",
+                          "category_name": "Groceries",
                           "subtransactions": []
                         },
                         "server_knowledge": 100
@@ -216,6 +217,7 @@ class YnabApiClientTest {
                 payeeName = "K-Market",
                 memo = "Coffee and bun",
                 flagColor = "green",
+                categoryName = "Groceries",
             ),
             created,
         )

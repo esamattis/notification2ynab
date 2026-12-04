@@ -28,6 +28,8 @@ interface FeedbackNotifier {
     /**
      * Notifies the user that a transaction was successfully imported into YNAB.
      *
+     * [categoryName] is the category YNAB auto-assigned, shown when present.
+     *
      * Tapping the notification opens the rendered custom transaction URL if configured,
      * otherwise [MainActivity].
      */
@@ -36,6 +38,7 @@ interface FeedbackNotifier {
         amountMilliunits: Long,
         accountName: String?,
         transactionId: String,
+        categoryName: String? = null,
         accountId: String? = null,
         planId: String? = null,
     )
@@ -92,6 +95,7 @@ class AndroidFeedbackNotifier(
         amountMilliunits: Long,
         accountName: String?,
         transactionId: String,
+        categoryName: String?,
         accountId: String?,
         planId: String?,
     ) {
@@ -102,6 +106,12 @@ class AndroidFeedbackNotifier(
         val notificationId = nextNotificationId.getAndIncrement()
         val formattedAmount = AmountParser.formatMilliunits(amountMilliunits)
         val destination = accountName?.takeIf { it.isNotBlank() } ?: "YNAB"
+        val category = categoryName?.takeIf { it.isNotBlank() }
+        val contentText = if (category != null) {
+            "$formattedAmount -> $destination · $category"
+        } else {
+            "$formattedAmount -> $destination"
+        }
         val tapIntent = buildTransactionTapPendingIntent(
             customUrlTemplate = settings.customUrlTemplate,
             transactionId = transactionId,
@@ -113,7 +123,8 @@ class AndroidFeedbackNotifier(
         val notification = NotificationCompat.Builder(appContext, CHANNEL_IMPORT_SUCCESS)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle("Imported: $payee")
-            .setContentText("$formattedAmount -> $destination")
+            .setContentText(contentText)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(contentText))
             .setAutoCancel(true)
             .setContentIntent(tapIntent)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)

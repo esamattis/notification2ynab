@@ -107,6 +107,7 @@ class YnabImportWorker(
                 repository.updateNotification(
                     entry.copy(
                         status = NotificationStatus.IMPORTED,
+                        ynabCategoryName = created.categoryName,
                         ynabTransactionId = created.id,
                         ynabAccountName = resolvedAccountName,
                         errorMessage = null,
@@ -127,6 +128,7 @@ class YnabImportWorker(
                     payee = payeeName,
                     amountMilliunits = amountMilliunits,
                     accountName = resolvedAccountName,
+                    categoryName = created.categoryName,
                     transactionId = created.id,
                     accountId = accountId,
                     planId = planId,

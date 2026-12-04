@@ -611,6 +611,7 @@ class NotificationProcessorTest {
             amountMilliunits: Long,
             accountName: String?,
             transactionId: String,
+            categoryName: String?,
             accountId: String?,
             planId: String?,
         ) = Unit

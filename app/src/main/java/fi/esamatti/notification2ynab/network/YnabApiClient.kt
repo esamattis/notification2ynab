@@ -139,6 +139,7 @@ class OkHttpYnabApiClient(
                 payeeName = tx.payeeName,
                 memo = tx.memo,
                 flagColor = tx.flagColor?.ifBlank { null },
+                categoryName = tx.categoryName?.ifBlank { null },
             )
         }
     }

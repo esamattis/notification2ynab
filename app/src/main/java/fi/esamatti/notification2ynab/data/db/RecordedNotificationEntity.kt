@@ -37,6 +37,8 @@ data class RecordedNotificationEntity(
     val parsedMemo: String? = null,
     val ynabAccountId: String? = null,
     val ynabAccountName: String? = null,
+    /** Category YNAB auto-assigned on import; `null` when uncategorized or not yet imported. */
+    val ynabCategoryName: String? = null,
     val ynabTransactionId: String? = null,
     val duplicateOfId: Long? = null,
     val errorMessage: String? = null,

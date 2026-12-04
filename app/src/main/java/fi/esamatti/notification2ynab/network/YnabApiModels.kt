@@ -52,6 +52,12 @@ data class YnabCreatedTransaction(
     val payeeName: String?,
     val memo: String?,
     val flagColor: String?,
+    /**
+     * Category name YNAB assigned to the transaction. We never send a category, so this is
+     * whatever YNAB auto-assigned (typically the payee's last-used category); `null` when
+     * YNAB left it uncategorized or omitted the field.
+     */
+    val categoryName: String? = null,
 )
 
 /**
@@ -220,6 +226,7 @@ internal data class TransactionDetailWireDto(
     val cleared: String? = null,
     val approved: Boolean? = null,
     @SerialName("flag_color") val flagColor: String? = null,
+    @SerialName("category_name") val categoryName: String? = null,
 )
 
 /** Wire wrapper for YNAB API error responses. */
