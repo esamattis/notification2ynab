@@ -44,6 +44,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -154,7 +155,7 @@ fun HistoryScreen(
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        // Search bar + visible multi-select toggle button
+        // Search bar + multi-select toggle (icon button so the field keeps its width)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -166,7 +167,13 @@ fun HistoryScreen(
                 value = uiState.searchQuery,
                 onValueChange = viewModel::updateSearchQuery,
                 modifier = Modifier.weight(1f),
-                placeholder = { Text("Search notifications, payees, rules...") },
+                placeholder = {
+                    Text(
+                        "Search history",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search") },
                 trailingIcon = {
                     if (uiState.searchQuery.isNotEmpty()) {
@@ -178,7 +185,7 @@ fun HistoryScreen(
                 singleLine = true,
             )
             if (uiState.totalCount > 0) {
-                FilledTonalButton(
+                FilledTonalIconButton(
                     onClick = {
                         if (uiState.isSelectionMode) {
                             viewModel.exitSelectionMode()
@@ -186,7 +193,7 @@ fun HistoryScreen(
                             viewModel.enterSelectionMode()
                         }
                     },
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier.size(56.dp),
                 ) {
                     Icon(
                         imageVector = if (uiState.isSelectionMode) {
@@ -194,11 +201,12 @@ fun HistoryScreen(
                         } else {
                             Icons.Default.Checklist
                         },
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
+                        contentDescription = if (uiState.isSelectionMode) {
+                            "Cancel selection"
+                        } else {
+                            "Select entries"
+                        },
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(if (uiState.isSelectionMode) "Cancel" else "Select")
                 }
             }
         }
