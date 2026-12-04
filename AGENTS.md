@@ -34,6 +34,8 @@ Android app (`fi.esamatti.notification2ynab`) built with Kotlin, Jetpack Compose
 scripts/build-release.sh
 ```
 
+**Always** run `scripts/build-release.sh` after making changes to the app, and present the built APK to the user as a redoor link: `https://redoor.lab.esamatti.fi/agents/<hostname>/browser<absolute APK path>?view=details`, e.g. `https://redoor.lab.esamatti.fi/agents/devbox/browser/home/esamatti/code/notification2ynab/app/build/outputs/apk/release/notification2ynab-<version>-release.apk?view=details` (`<hostname>` is the output of `hostname`).
+
 Without the signing environment variables, `./gradlew assembleRelease` signs with the local debug key; such APKs are for local testing only and cannot update a released install.
 
 Publishing releases goes through the `make-release` skill, not local builds.
