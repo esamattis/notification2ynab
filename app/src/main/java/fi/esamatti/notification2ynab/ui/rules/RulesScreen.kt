@@ -71,6 +71,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import fi.esamatti.notification2ynab.data.db.ParsingRuleEntity
 import fi.esamatti.notification2ynab.data.model.TransactionDirection
@@ -347,8 +348,8 @@ private fun AppRuleGroupHeader(
  * Card for a single parsing rule.
  *
  * Shows what the rule produces (direction, target YNAB account, payee/memo templates) and a
- * one-line summary of which notification fields it matches and which named groups it captures,
- * rather than the raw regex, which is only readable in the editor. Tapping the card opens the
+ * its title/message regexes in very small monospace text, plus a one-line summary of which
+ * notification fields it matches and which named groups it captures. Tapping the card opens the
  * editor; reordering and deletion live in an overflow menu. Disabled rules are faded, except for
  * the enable switch. [rank] is only shown when [showRank] is set (i.e. the app has several rules).
  */
@@ -433,6 +434,18 @@ private fun RuleCard(
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         templates.forEach { (label, value) ->
                             TemplateLine(label = label, value = value)
+                        }
+                    }
+                }
+
+                val regexes = listOf(
+                    "Title" to rule.titleRegex,
+                    "Message" to rule.messageRegex,
+                ).mapNotNull { (label, value) -> value?.takeIf { it.isNotBlank() }?.let { label to it } }
+                if (regexes.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        regexes.forEach { (label, value) ->
+                            RegexLine(label = label, regex = value)
                         }
                     }
                 }
@@ -537,6 +550,34 @@ private fun TemplateLine(label: String, value: String) {
             fontFamily = FontFamily.Monospace,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
+ * A "Label  regex" line showing a rule's raw title/message regex in very small monospace text,
+ * so the pattern is visible at a glance without opening the editor. Long patterns wrap and are
+ * truncated after a few lines.
+ */
+@Composable
+private fun RegexLine(label: String, regex: String) {
+    Row(verticalAlignment = Alignment.Top) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.width(60.dp),
+        )
+        Text(
+            text = regex,
+            style = MaterialTheme.typography.bodySmall,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 9.sp,
+            lineHeight = 11.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 4,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 2.dp),
         )
     }
 }
