@@ -14,6 +14,10 @@ import fi.esamatti.notification2ynab.data.db.YnabAccountEntity
 import fi.esamatti.notification2ynab.data.model.NotificationStatus
 import kotlinx.coroutines.flow.Flow
 
+/**
+ * Repository facade over the Room DAOs for monitored apps, parsing rules, recorded notifications,
+ * and cached YNAB accounts.
+ */
 class AppRepository(
     private val monitoredAppDao: MonitoredAppDao,
     private val parsingRuleDao: ParsingRuleDao,
@@ -100,6 +104,9 @@ class AppRepository(
     suspend fun getEnabledRulesForPackage(packageName: String): List<ParsingRuleEntity> =
         parsingRuleDao.getEnabledForPackage(packageName)
 
+    /**
+     * Inserts a new rule (assigning `maxPriority + 1` for its package) or updates an existing rule.
+     */
     suspend fun saveRule(rule: ParsingRuleEntity): Long {
         return if (rule.id == 0L) {
             val nextPriority = (parsingRuleDao.getMaxPriorityForPackage(rule.packageName) ?: -1) + 1

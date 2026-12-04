@@ -5,6 +5,10 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 
+/**
+ * Serializable snapshot of an Android notification's metadata and text extras, stored in
+ * `recorded_notifications.payloadJson` for inspection, reprocessing, and rule authoring.
+ */
 @Serializable
 data class NotificationPayload(
     val packageName: String,
@@ -27,6 +31,7 @@ data class NotificationPayload(
     val tag: String? = null,
 )
 
+/** JSON serialization helpers for [NotificationPayload]. */
 @OptIn(ExperimentalSerializationApi::class)
 object PayloadJson {
     val compact: Json = Json {

@@ -7,6 +7,11 @@ import androidx.room.PrimaryKey
 import fi.esamatti.notification2ynab.data.model.TransactionDirection
 import fi.esamatti.notification2ynab.data.model.YnabFlagColor
 
+/**
+ * User-authored regex and template rule converting notifications from [packageName] into YNAB
+ * transactions. Rules for a package are evaluated in `priority ASC, id ASC` order and cascade-delete
+ * when the parent [MonitoredAppEntity] is deleted.
+ */
 @Entity(
     tableName = "parsing_rules",
     foreignKeys = [

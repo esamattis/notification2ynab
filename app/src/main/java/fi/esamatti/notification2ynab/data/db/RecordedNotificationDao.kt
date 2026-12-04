@@ -15,6 +15,7 @@ data class PackageNotificationCount(
     val count: Int,
 )
 
+/** Room DAO for recording, querying, deduplicating, and pruning notification history. */
 @Dao
 interface RecordedNotificationDao {
     @Query(
@@ -74,6 +75,11 @@ interface RecordedNotificationDao {
     )
     suspend fun getPendingOrRetrying(): List<RecordedNotificationEntity>
 
+    /**
+     * Finds the newest non-test imported or queued notification matching [accountId],
+     * [amountMilliunits], and case-insensitive [payee] at or after [sinceTimestamp], excluding
+     * row [excludeId].
+     */
     @Query(
         """
         SELECT * FROM recorded_notifications

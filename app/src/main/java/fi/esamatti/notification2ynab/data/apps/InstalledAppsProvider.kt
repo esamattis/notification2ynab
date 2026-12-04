@@ -6,6 +6,9 @@ import android.graphics.drawable.Drawable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+/**
+ * Metadata for an installed Android application shown in the Apps tab.
+ */
 data class InstalledAppInfo(
     val packageName: String,
     val appName: String,
@@ -13,9 +16,14 @@ data class InstalledAppInfo(
     val icon: Drawable?,
 )
 
+/**
+ * Queries Android's [android.content.pm.PackageManager] for installed apps (excluding this app)
+ * so the user can choose which apps to monitor.
+ */
 class InstalledAppsProvider(
     private val context: Context,
 ) {
+    /** Returns all other installed apps sorted alphabetically by display label on [Dispatchers.IO]. */
     suspend fun getInstalledApps(): List<InstalledAppInfo> = withContext(Dispatchers.IO) {
         val pm = context.packageManager
         val ownPackage = context.packageName

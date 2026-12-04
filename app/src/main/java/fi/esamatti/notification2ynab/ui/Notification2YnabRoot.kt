@@ -1,7 +1,6 @@
 package fi.esamatti.notification2ynab.ui
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -51,7 +50,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -64,6 +62,10 @@ import fi.esamatti.notification2ynab.service.NotificationAccessHelper
 import fi.esamatti.notification2ynab.service.NotificationDismissBus
 import fi.esamatti.notification2ynab.ui.apps.AppsScreen
 import fi.esamatti.notification2ynab.ui.apps.AppsViewModel
+import fi.esamatti.notification2ynab.ui.history.HistoryScreen
+import fi.esamatti.notification2ynab.ui.history.HistoryViewModel
+import fi.esamatti.notification2ynab.ui.rules.RulesScreen
+import fi.esamatti.notification2ynab.ui.rules.RulesViewModel
 import fi.esamatti.notification2ynab.ui.settings.SettingsScreen
 import fi.esamatti.notification2ynab.ui.settings.SettingsViewModel
 import fi.esamatti.notification2ynab.ui.testnotification.TestNotificationDialog
@@ -97,6 +99,8 @@ fun Notification2YnabRoot(
 
     val viewModelFactory = remember(container) { AppViewModelFactory(container) }
     val appsViewModel: AppsViewModel = viewModel(factory = viewModelFactory)
+    val rulesViewModel: RulesViewModel = viewModel(factory = viewModelFactory)
+    val historyViewModel: HistoryViewModel = viewModel(factory = viewModelFactory)
     val settingsViewModel: SettingsViewModel = viewModel(factory = viewModelFactory)
     val testNotificationViewModel: TestNotificationViewModel = viewModel(factory = viewModelFactory)
 
@@ -196,17 +200,26 @@ fun Notification2YnabRoot(
                     modifier = Modifier.weight(1f),
                 )
 
-                MainTab.RULES -> PlaceholderTabScreen(
-                    icon = Icons.Default.Tune,
-                    title = "Parsing Rules",
-                    description = "Regex and template rules for monitored apps will appear here.",
+                MainTab.RULES -> RulesScreen(
+                    viewModel = rulesViewModel,
+                    onShowSnackbar = showSnackbar,
+                    onNavigateToApps = { selectedTab = MainTab.APPS },
+                    onNavigateToSettings = { selectedTab = MainTab.SETTINGS },
+                    onOpenTestNotification = { showTestNotificationDialog = true },
                     modifier = Modifier.weight(1f),
                 )
 
-                MainTab.HISTORY -> PlaceholderTabScreen(
-                    icon = Icons.Default.History,
-                    title = "Notification History",
-                    description = "Recorded notifications and YNAB import results will appear here.",
+                MainTab.HISTORY -> HistoryScreen(
+                    viewModel = historyViewModel,
+                    onShowSnackbar = showSnackbar,
+                    onCreateRuleFromNotification = { packageName, title, message ->
+                        selectedTab = MainTab.RULES
+                        rulesViewModel.openNewRule(
+                            prefillPackageName = packageName,
+                            prefillSampleTitle = title,
+                            prefillSampleMessage = message,
+                        )
+                    },
                     modifier = Modifier.weight(1f),
                 )
 
@@ -225,44 +238,6 @@ fun Notification2YnabRoot(
             onDismiss = { showTestNotificationDialog = false },
             onShowSnackbar = showSnackbar,
         )
-    }
-}
-
-@Composable
-private fun PlaceholderTabScreen(
-    icon: ImageVector,
-    title: String,
-    description: String,
-    modifier: Modifier = Modifier,
-) {
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(32.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(48.dp),
-            )
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Text(
-                text = description,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
-        }
     }
 }
 

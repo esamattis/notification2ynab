@@ -63,6 +63,10 @@ private val DarkColorScheme = darkColorScheme(
     outline = Color(0xFF8D9199),
 )
 
+/**
+ * Material 3 theme for Notification2YNAB supporting light/dark modes and Material You dynamic
+ * color on Android 12+ (API 31+).
+ */
 @Composable
 fun Notification2YnabTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),

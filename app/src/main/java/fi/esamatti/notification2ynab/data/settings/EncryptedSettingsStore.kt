@@ -16,11 +16,21 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+/**
+ * Symmetric cipher contract used by [EncryptedSettingsStore] to encrypt and decrypt the YNAB
+ * Personal Access Token at rest.
+ */
 interface TokenCipher {
+    /** Encrypts [plaintext] into an encoded ciphertext string. */
     fun encrypt(plaintext: String): String
+
+    /** Decrypts [ciphertext], returning `null` if the payload is corrupted or cannot be decrypted. */
     fun decrypt(ciphertext: String): String?
 }
 
+/**
+ * Android Keystore-backed AES-256-GCM implementation of [TokenCipher].
+ */
 class AndroidKeystoreTokenCipher(
     private val keyAlias: String = DEFAULT_KEY_ALIAS,
 ) : TokenCipher {
@@ -82,6 +92,10 @@ class AndroidKeystoreTokenCipher(
     }
 }
 
+/**
+ * [SettingsStore] backed by private [SharedPreferences] that encrypts the YNAB Personal Access
+ * Token at rest via [TokenCipher] while keeping non-sensitive preferences readable synchronously.
+ */
 class EncryptedSettingsStore(
     private val prefs: SharedPreferences,
     private val tokenCipher: TokenCipher = AndroidKeystoreTokenCipher(),

@@ -5,6 +5,10 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 import fi.esamatti.notification2ynab.data.model.NotificationStatus
 
+/**
+ * Recorded notification captured from a monitored app (or created via synthetic Test Notification),
+ * along with its rule-matching output, YNAB import status, retry counters, and error details.
+ */
 @Entity(
     tableName = "recorded_notifications",
     indices = [

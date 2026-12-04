@@ -4,6 +4,10 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
+/**
+ * Locally cached YNAB account belonging to [planId], refreshed from the YNAB API so rules can
+ * target accounts offline without fetching on every edit.
+ */
 @Entity(
     tableName = "ynab_accounts",
     indices = [

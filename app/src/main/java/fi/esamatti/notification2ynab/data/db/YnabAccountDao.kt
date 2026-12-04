@@ -7,6 +7,7 @@ import androidx.room.Query
 import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
+/** Room DAO for cached YNAB accounts stored in `ynab_accounts`. */
 @Dao
 interface YnabAccountDao {
     @Query("SELECT * FROM ynab_accounts WHERE planId = :planId ORDER BY closed ASC, onBudget DESC, LOWER(name) ASC")
@@ -30,6 +31,7 @@ interface YnabAccountDao {
     @Query("DELETE FROM ynab_accounts")
     suspend fun deleteAll()
 
+    /** Atomically replaces all cached accounts for [planId] with [accounts]. */
     @Transaction
     suspend fun replaceForPlan(planId: String, accounts: List<YnabAccountEntity>) {
         deleteForPlan(planId)

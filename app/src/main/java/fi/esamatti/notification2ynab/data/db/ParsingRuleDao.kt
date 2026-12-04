@@ -7,12 +7,14 @@ import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
+/** Aggregated total and enabled parsing rule counts grouped by package name. */
 data class PackageRuleCount(
     val packageName: String,
     val totalCount: Int,
     val enabledCount: Int,
 )
 
+/** Room DAO for CRUD and priority reordering on `parsing_rules`. */
 @Dao
 interface ParsingRuleDao {
     @Query("SELECT * FROM parsing_rules ORDER BY packageName ASC, priority ASC, id ASC")
@@ -62,6 +64,10 @@ interface ParsingRuleDao {
     @Query("UPDATE parsing_rules SET priority = :priority, updatedAt = :updatedAt WHERE id = :id")
     suspend fun updatePriority(id: Long, priority: Int, updatedAt: Long)
 
+    /**
+     * Atomically assigns contiguous `0..N-1` priority values matching the order of
+     * [orderedRuleIds].
+     */
     @Transaction
     suspend fun reorderPriorities(orderedRuleIds: List<Long>, updatedAt: Long) {
         orderedRuleIds.forEachIndexed { index, ruleId ->

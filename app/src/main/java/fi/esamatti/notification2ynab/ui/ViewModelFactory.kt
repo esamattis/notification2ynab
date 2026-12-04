@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import fi.esamatti.notification2ynab.AppContainer
 import fi.esamatti.notification2ynab.ui.apps.AppsViewModel
+import fi.esamatti.notification2ynab.ui.history.HistoryViewModel
+import fi.esamatti.notification2ynab.ui.rules.RulesViewModel
 import fi.esamatti.notification2ynab.ui.settings.SettingsViewModel
 import fi.esamatti.notification2ynab.ui.testnotification.TestNotificationViewModel
 
@@ -40,7 +42,21 @@ class AppViewModelFactory(
             ) as T
         }
 
-        // Extension point: Stage 6 registers RulesViewModel and HistoryViewModel here.
+        modelClass.isAssignableFrom(RulesViewModel::class.java) -> {
+            RulesViewModel(
+                repository = container.repository,
+                settingsStore = container.settingsStore,
+            ) as T
+        }
+
+        modelClass.isAssignableFrom(HistoryViewModel::class.java) -> {
+            HistoryViewModel(
+                repository = container.repository,
+                settingsStore = container.settingsStore,
+                notificationProcessor = container.notificationProcessor,
+                importScheduler = container.importScheduler,
+            ) as T
+        }
 
         else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
     }

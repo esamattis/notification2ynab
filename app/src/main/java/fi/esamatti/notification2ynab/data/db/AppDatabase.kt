@@ -6,6 +6,10 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 
+/**
+ * Room database persisting monitored apps, parsing rules, recorded notification history,
+ * and cached YNAB accounts.
+ */
 @Database(
     entities = [
         MonitoredAppEntity::class,
@@ -24,8 +28,10 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun ynabAccountDao(): YnabAccountDao
 
     companion object {
+        /** File name of the local SQLite database. */
         const val DATABASE_NAME = "notification2ynab.db"
 
+        /** Builds the production [AppDatabase] instance for [context]. */
         fun create(context: Context): AppDatabase =
             Room.databaseBuilder(
                 context.applicationContext,

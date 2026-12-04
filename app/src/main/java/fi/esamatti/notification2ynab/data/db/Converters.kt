@@ -5,6 +5,10 @@ import fi.esamatti.notification2ynab.data.model.NotificationStatus
 import fi.esamatti.notification2ynab.data.model.TransactionDirection
 import fi.esamatti.notification2ynab.data.model.YnabFlagColor
 
+/**
+ * Room type converters mapping domain enums to stable persisted string representations.
+ * Unknown persisted values fall back to safe defaults rather than crashing deserialization.
+ */
 class Converters {
     @TypeConverter
     fun fromNotificationStatus(status: NotificationStatus): String = status.name

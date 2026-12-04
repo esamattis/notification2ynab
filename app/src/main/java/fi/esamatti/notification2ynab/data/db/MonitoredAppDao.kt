@@ -5,6 +5,7 @@ import androidx.room.Query
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
+/** Room DAO for managing monitored Android app records in `monitored_apps`. */
 @Dao
 interface MonitoredAppDao {
     @Query("SELECT * FROM monitored_apps ORDER BY LOWER(appName) ASC")
