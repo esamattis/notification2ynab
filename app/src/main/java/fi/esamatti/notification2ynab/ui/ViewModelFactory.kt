@@ -32,6 +32,7 @@ class AppViewModelFactory(
                 repository = container.repository,
                 ynabApiClient = container.ynabApiClient,
                 feedbackNotifier = container.feedbackNotifier,
+                backupManager = container.backupManager,
             ) as T
         }
 

@@ -2,6 +2,8 @@ package fi.esamatti.notification2ynab.ui.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import fi.esamatti.notification2ynab.data.backup.BackupManager
+import fi.esamatti.notification2ynab.data.backup.InvalidBackupException
 import fi.esamatti.notification2ynab.data.db.YnabAccountEntity
 import fi.esamatti.notification2ynab.data.model.AppSettings
 import fi.esamatti.notification2ynab.data.model.renderCustomTransactionUrl
@@ -11,6 +13,8 @@ import fi.esamatti.notification2ynab.network.YnabApiClient
 import fi.esamatti.notification2ynab.network.YnabApiResult
 import fi.esamatti.notification2ynab.network.YnabPlan
 import fi.esamatti.notification2ynab.service.FeedbackNotifier
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -23,6 +27,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Immutable UI state rendered by [SettingsScreen].
@@ -41,6 +46,7 @@ import kotlinx.coroutines.launch
  * @property isTestingConnection Whether a "Save & Test Connection" request is in flight.
  * @property isRefreshingAccounts Whether an account sync request is in flight.
  * @property isClearingHistory Whether a history clear operation is in flight.
+ * @property isBackupInProgress Whether a backup export or import is in flight.
  * @property connectionError Latest redacted YNAB connection or sync error message, if any.
  * @property connectionSuccess Latest YNAB connection or sync status message, if any.
  */
@@ -59,6 +65,7 @@ data class SettingsUiState(
     val isTestingConnection: Boolean = false,
     val isRefreshingAccounts: Boolean = false,
     val isClearingHistory: Boolean = false,
+    val isBackupInProgress: Boolean = false,
     val connectionError: String? = null,
     val connectionSuccess: String? = null,
 )
@@ -71,13 +78,15 @@ private data class SettingsLocalState(
     val isTestingConnection: Boolean = false,
     val isRefreshingAccounts: Boolean = false,
     val isClearingHistory: Boolean = false,
+    val isBackupInProgress: Boolean = false,
     val connectionError: String? = null,
     val connectionSuccess: String? = null,
 )
 
 /**
  * ViewModel for the Settings tab managing YNAB credentials, plan/account sync,
- * duplicate suppression settings, feedback notification configuration, and history clearing.
+ * duplicate suppression settings, feedback notification configuration, history clearing, and
+ * backup export/import.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class SettingsViewModel(
@@ -85,6 +94,7 @@ class SettingsViewModel(
     private val repository: AppRepository,
     private val ynabApiClient: YnabApiClient,
     private val feedbackNotifier: FeedbackNotifier,
+    private val backupManager: BackupManager,
 ) : ViewModel() {
 
     private val localState = MutableStateFlow(
@@ -134,6 +144,7 @@ class SettingsViewModel(
             isTestingConnection = local.isTestingConnection,
             isRefreshingAccounts = local.isRefreshingAccounts,
             isClearingHistory = local.isClearingHistory,
+            isBackupInProgress = local.isBackupInProgress,
             connectionError = local.connectionError,
             connectionSuccess = local.connectionSuccess,
         )
@@ -361,6 +372,55 @@ class SettingsViewModel(
             } finally {
                 localState.update { it.copy(isClearingHistory = false) }
             }
+        }
+    }
+
+    /**
+     * Exports a backup and writes it with [write], which runs on the IO dispatcher.
+     * [onResult] receives a user-facing status message.
+     */
+    fun exportBackup(write: (String) -> Unit, onResult: (String) -> Unit) {
+        runBackupOperation(onResult) {
+            val json = backupManager.export()
+            withContext(Dispatchers.IO) { write(json) }
+            "Backup exported. It does not include your YNAB token."
+        }
+    }
+
+    /**
+     * Reads backup JSON with [read] (on the IO dispatcher) and replaces all app data with it.
+     * [onResult] receives a user-facing status message.
+     */
+    fun importBackup(read: () -> String, onResult: (String) -> Unit) {
+        runBackupOperation(onResult) {
+            val json = withContext(Dispatchers.IO) { read() }
+            val summary = backupManager.import(json)
+            // Reload the duplicate window text field from the restored settings.
+            localState.update {
+                it.copy(duplicateWindowInput = settingsStore.current().duplicateWindowSeconds.toString())
+            }
+            "Imported ${summary.monitoredApps} apps, ${summary.parsingRules} rules and " +
+                "${summary.recordedNotifications} recorded notifications."
+        }
+    }
+
+    private fun runBackupOperation(onResult: (String) -> Unit, block: suspend () -> String) {
+        if (localState.value.isBackupInProgress) return
+        viewModelScope.launch {
+            localState.update { it.copy(isBackupInProgress = true) }
+            val message = try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: InvalidBackupException) {
+                e.message ?: "Invalid backup file."
+            } catch (e: Exception) {
+                // Backups never contain the token, so the message cannot leak it.
+                "Backup failed: ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                localState.update { it.copy(isBackupInProgress = false) }
+            }
+            onResult(message)
         }
     }
 

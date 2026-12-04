@@ -27,6 +27,8 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Visibility
@@ -76,6 +78,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
@@ -93,7 +96,7 @@ private val SYNC_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern
 /**
  * Settings tab for configuring the YNAB API connection, active budget plan, cached accounts,
  * duplicate suppression window, import feedback notifications, custom transaction URL template,
- * and recorded history cleanup.
+ * recorded history cleanup, and backup export/import.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -110,6 +113,35 @@ fun SettingsScreen(
     var tokenVisible by rememberSaveable { mutableStateOf(false) }
     var planDropdownExpanded by remember { mutableStateOf(false) }
     var showClearHistoryDialog by remember { mutableStateOf(false) }
+    var showImportConfirmDialog by remember { mutableStateOf(false) }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        viewModel.exportBackup(
+            write = { json ->
+                val stream = context.contentResolver.openOutputStream(uri, "wt")
+                    ?: error("Unable to open the selected file.")
+                stream.bufferedWriter(Charsets.UTF_8).use { it.write(json) }
+            },
+            onResult = onShowSnackbar,
+        )
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        viewModel.importBackup(
+            read = {
+                val stream = context.contentResolver.openInputStream(uri)
+                    ?: error("Unable to open the selected file.")
+                stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            },
+            onResult = onShowSnackbar,
+        )
+    }
 
     var hasPostNotificationsPermission by remember {
         mutableStateOf(isPostNotificationsGranted(context))
@@ -538,7 +570,74 @@ fun SettingsScreen(
             }
         }
 
+        // --- Backup Section ---
+        SettingsSectionCard(title = "Backup") {
+            Text(
+                text = "Export monitored apps, rules, recorded notifications and settings to a JSON file. " +
+                    "The YNAB token is not included.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            OutlinedButton(
+                onClick = { exportLauncher.launch("notification2ynab-backup-${LocalDate.now()}.json") },
+                enabled = !uiState.isBackupInProgress,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.FileUpload,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Export Backup")
+            }
+
+            OutlinedButton(
+                onClick = { showImportConfirmDialog = true },
+                enabled = !uiState.isBackupInProgress,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.FileDownload,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Import Backup")
+            }
+        }
+
         Spacer(modifier = Modifier.height(8.dp))
+    }
+
+    if (showImportConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showImportConfirmDialog = false },
+            title = { Text("Import backup?") },
+            text = {
+                Text(
+                    "Importing replaces all monitored apps, rules, recorded notifications and settings " +
+                        "on this device with the backup. Your YNAB token is kept.",
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showImportConfirmDialog = false
+                        // JSON files often lack a JSON MIME type in Downloads, so accept any file.
+                        importLauncher.launch(arrayOf("*/*"))
+                    },
+                ) {
+                    Text("Choose File")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showImportConfirmDialog = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
     }
 
     if (showClearHistoryDialog) {

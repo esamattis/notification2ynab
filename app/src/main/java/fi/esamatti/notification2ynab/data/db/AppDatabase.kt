@@ -26,6 +26,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun parsingRuleDao(): ParsingRuleDao
     abstract fun recordedNotificationDao(): RecordedNotificationDao
     abstract fun ynabAccountDao(): YnabAccountDao
+    abstract fun backupDao(): BackupDao
 
     companion object {
         /** File name of the local SQLite database. */

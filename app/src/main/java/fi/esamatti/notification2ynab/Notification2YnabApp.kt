@@ -3,6 +3,7 @@ package fi.esamatti.notification2ynab
 import android.app.Application
 import android.content.Context
 import fi.esamatti.notification2ynab.data.apps.InstalledAppsProvider
+import fi.esamatti.notification2ynab.data.backup.BackupManager
 import fi.esamatti.notification2ynab.data.db.AppDatabase
 import fi.esamatti.notification2ynab.data.repository.AppRepository
 import fi.esamatti.notification2ynab.data.settings.EncryptedSettingsStore
@@ -31,6 +32,17 @@ class AppContainer(context: Context) {
 
     /** Encrypted settings store holding the YNAB Personal Access Token and user preferences. */
     val settingsStore: SettingsStore by lazy { EncryptedSettingsStore(appContext) }
+
+    /** Whole-app backup export and restore. */
+    val backupManager: BackupManager by lazy {
+        BackupManager(
+            backupDao = database.backupDao(),
+            settingsStore = settingsStore,
+            appVersion = runCatching {
+                appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName
+            }.getOrNull(),
+        )
+    }
 
     /** Provider for listing installed launchable apps on the device. */
     val installedAppsProvider: InstalledAppsProvider by lazy { InstalledAppsProvider(appContext) }
