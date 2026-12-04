@@ -12,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 
 /**
@@ -26,16 +27,49 @@ class YnabNotificationListenerService : NotificationListenerService() {
     private var dismissCollectorJob: Job? = null
 
     /**
-     * Keys of notifications removed since they were last posted, oldest first. A later post with
-     * such a key is a new notification, not an in-place update, so unchanged-update suppression is
-     * skipped for it. Touched only from listener callbacks on the main thread; capped at
-     * [MAX_REMOVED_KEYS] so keys that are never reposted cannot grow it without bound.
+     * Keys of notifications currently shown, seeded from [getActiveNotifications] on connection and
+     * kept up to date by the post/remove callbacks. A post whose key is not active starts a new
+     * notification lifetime (e.g. a second identical payment reusing a dismissed key, also after a
+     * reboot), so unchanged-update suppression is applied only to keys that are already active.
+     * Touched only from listener callbacks on the main thread.
      */
-    private val removedKeys = LinkedHashSet<String>()
+    private val activeKeys = HashSet<String>()
+
+    /**
+     * Posted notifications in callback order. A single consumer processes them so a quick
+     * repost and its refresh cannot be reordered by independent coroutines.
+     */
+    private val postedEvents = Channel<PostedEvent>(Channel.UNLIMITED)
+
+    private class PostedEvent(
+        val payload: NotificationPayload,
+        val notificationKey: String,
+        val suppressUnchangedUpdate: Boolean,
+    )
+
+    override fun onCreate() {
+        super.onCreate()
+        serviceScope.launch {
+            val processor = (applicationContext as Notification2YnabApp).container.notificationProcessor
+            for (event in postedEvents) {
+                processor.processIncomingNotification(
+                    payload = event.payload,
+                    notificationKey = event.notificationKey,
+                    suppressUnchangedUpdate = event.suppressUnchangedUpdate,
+                )
+            }
+        }
+    }
 
     override fun onListenerConnected() {
         super.onListenerConnected()
         NotificationDismissBus.setConnected(true)
+        activeKeys.clear()
+        try {
+            activeNotifications?.forEach { activeKeys.add(it.key) }
+        } catch (_: Exception) {
+            // Best effort: unknown keys are treated as new notifications.
+        }
         dismissCollectorJob?.cancel()
         dismissCollectorJob = serviceScope.launch {
             NotificationDismissBus.dismissRequests.collect { key ->
@@ -91,26 +125,20 @@ class YnabNotificationListenerService : NotificationListenerService() {
             tag = sbn.tag,
         )
         val notificationKey = sbn.key
-        val wasRemoved = removedKeys.remove(notificationKey)
+        val wasActive = !activeKeys.add(notificationKey)
 
-        serviceScope.launch {
-            val container = (applicationContext as Notification2YnabApp).container
-            container.notificationProcessor.processIncomingNotification(
+        postedEvents.trySend(
+            PostedEvent(
                 payload = payload,
                 notificationKey = notificationKey,
-                suppressUnchangedUpdate = !wasRemoved,
-            )
-        }
+                suppressUnchangedUpdate = wasActive,
+            ),
+        )
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         val key = sbn?.key ?: return
-        if (sbn.packageName == applicationContext.packageName) return
-        removedKeys.remove(key)
-        removedKeys.add(key)
-        if (removedKeys.size > MAX_REMOVED_KEYS) {
-            removedKeys.remove(removedKeys.first())
-        }
+        activeKeys.remove(key)
     }
 
     private fun resolveAppLabel(packageName: String): String =
@@ -122,8 +150,4 @@ class YnabNotificationListenerService : NotificationListenerService() {
         } catch (_: Exception) {
             packageName
         }
-
-    private companion object {
-        const val MAX_REMOVED_KEYS = 500
-    }
 }

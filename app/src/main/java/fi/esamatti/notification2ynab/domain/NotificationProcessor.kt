@@ -183,8 +183,9 @@ class NotificationProcessor(
      * notification with identical `(packageName, title, text, bigText)`, the callback is treated
      * as an Android in-place notification refresh and silently dropped as
      * [ProcessOutcome.FilteredOut]. Callers pass [suppressUnchangedUpdate] = `false` when the key
-     * was removed since its last post, because a reused key then carries a new notification (for
-     * example a second identical payment) rather than a refresh.
+     * is not currently active (removed since its last post, or unknown after a restart), because a
+     * reused key then carries a new notification (for example a second identical payment) rather
+     * than a refresh.
      *
      * When [ignoreDuplicates] is `true` and `settings.duplicateWindowSeconds > 0`, a matched
      * transaction whose `(accountId, amountMilliunits, payee)` already exists in the window is
