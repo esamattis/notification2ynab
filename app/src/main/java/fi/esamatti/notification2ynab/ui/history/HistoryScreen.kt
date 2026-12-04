@@ -1,7 +1,13 @@
 package fi.esamatti.notification2ynab.ui.history
 
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.os.PersistableBundle
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +30,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.History
@@ -32,6 +40,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -45,6 +54,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -98,29 +108,100 @@ fun HistoryScreen(
         }
     }
 
+    LaunchedEffect(viewModel, context, onShowSnackbar) {
+        viewModel.copyPromptEvents.collect { event ->
+            if (!viewModel.isPromptRequestActive(event.requestId)) return@collect
+            val clipboard = context.getSystemService(ClipboardManager::class.java)
+            if (clipboard == null) {
+                viewModel.onPromptCopyFinished(event.requestId, succeeded = false)
+                onShowSnackbar("Clipboard is unavailable on this device.")
+                return@collect
+            }
+            val copied = runCatching {
+                val clip = ClipData.newPlainText(
+                    "Notification2YNAB AI Rule Prompt",
+                    event.prompt,
+                ).apply {
+                    description.extras = PersistableBundle().apply {
+                        putBoolean(
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                ClipDescription.EXTRA_IS_SENSITIVE
+                            } else {
+                                "android.content.extra.IS_SENSITIVE"
+                            },
+                            true,
+                        )
+                    }
+                }
+                clipboard.setPrimaryClip(clip)
+            }.isSuccess
+            viewModel.onPromptCopyFinished(event.requestId, succeeded = copied)
+            if (copied) {
+                val countLabel = if (event.notificationCount == 1) {
+                    "1 notification"
+                } else {
+                    "${event.notificationCount} notifications"
+                }
+                onShowSnackbar("Copied AI rule prompt for $countLabel.")
+            } else {
+                onShowSnackbar("Could not copy AI prompt (selection may be too large).")
+            }
+        }
+    }
+
     val selectedEntry = remember(selectedEntryId, uiState.entries) {
         selectedEntryId?.let { id -> uiState.entries.firstOrNull { it.id == id } }
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        // Search bar
-        OutlinedTextField(
-            value = uiState.searchQuery,
-            onValueChange = viewModel::updateSearchQuery,
+        // Search bar + visible multi-select toggle button
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 8.dp),
-            placeholder = { Text("Search notifications, payees, rules...") },
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search") },
-            trailingIcon = {
-                if (uiState.searchQuery.isNotEmpty()) {
-                    IconButton(onClick = { viewModel.updateSearchQuery("") }) {
-                        Icon(Icons.Default.Close, contentDescription = "Clear search")
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedTextField(
+                value = uiState.searchQuery,
+                onValueChange = viewModel::updateSearchQuery,
+                modifier = Modifier.weight(1f),
+                placeholder = { Text("Search notifications, payees, rules...") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search") },
+                trailingIcon = {
+                    if (uiState.searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { viewModel.updateSearchQuery("") }) {
+                            Icon(Icons.Default.Close, contentDescription = "Clear search")
+                        }
                     }
+                },
+                singleLine = true,
+            )
+            if (uiState.totalCount > 0) {
+                FilledTonalButton(
+                    onClick = {
+                        if (uiState.isSelectionMode) {
+                            viewModel.exitSelectionMode()
+                        } else {
+                            viewModel.enterSelectionMode()
+                        }
+                    },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                ) {
+                    Icon(
+                        imageVector = if (uiState.isSelectionMode) {
+                            Icons.Default.Close
+                        } else {
+                            Icons.Default.Checklist
+                        },
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(if (uiState.isSelectionMode) "Cancel" else "Select")
                 }
-            },
-            singleLine = true,
-        )
+            }
+        }
 
         // Filter chips
         Row(
@@ -138,6 +219,26 @@ fun HistoryScreen(
                     label = { Text(filter.label) },
                 )
             }
+        }
+
+        // Multi-select action bar for copying an AI rule-authoring prompt
+        if (uiState.isSelectionMode) {
+            val allVisibleSelected = uiState.entries.isNotEmpty() &&
+                uiState.entries.all { it.id in uiState.selectedIds }
+            SelectionActionBar(
+                selectedCount = uiState.selectedIds.size,
+                allVisibleSelected = allVisibleSelected,
+                hasVisibleEntries = uiState.entries.isNotEmpty(),
+                isGeneratingPrompt = uiState.isGeneratingPrompt,
+                onSelectAllOrClear = {
+                    if (allVisibleSelected) {
+                        viewModel.clearSelection()
+                    } else {
+                        viewModel.selectAllVisible()
+                    }
+                },
+                onCopyAiPrompt = viewModel::copyAiPromptForSelected,
+            )
         }
 
         // Pending retry bar when queued items exist
@@ -188,7 +289,15 @@ fun HistoryScreen(
                 ) { entry ->
                     HistoryEntryCard(
                         entry = entry,
-                        onClick = { selectedEntryId = entry.id },
+                        isSelectionMode = uiState.isSelectionMode,
+                        isSelected = entry.id in uiState.selectedIds,
+                        onClick = {
+                            if (uiState.isSelectionMode) {
+                                viewModel.toggleSelection(entry.id)
+                            } else {
+                                selectedEntryId = entry.id
+                            }
+                        },
                     )
                 }
             }
@@ -283,8 +392,76 @@ private fun EmptyHistoryState(
 }
 
 @Composable
+private fun SelectionActionBar(
+    selectedCount: Int,
+    allVisibleSelected: Boolean,
+    hasVisibleEntries: Boolean,
+    isGeneratingPrompt: Boolean,
+    onSelectAllOrClear: () -> Unit,
+    onCopyAiPrompt: () -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = if (selectedCount == 0) {
+                    "Tap entries to select"
+                } else {
+                    "$selectedCount selected"
+                },
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+            )
+            if (hasVisibleEntries) {
+                TextButton(
+                    onClick = onSelectAllOrClear,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                ) {
+                    Text(if (allVisibleSelected) "Clear" else "Select all")
+                }
+            }
+            Button(
+                onClick = onCopyAiPrompt,
+                enabled = selectedCount > 0 && !isGeneratingPrompt,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            ) {
+                if (isGeneratingPrompt) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.AutoAwesome,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Copy AI Prompt")
+            }
+        }
+    }
+}
+
+@Composable
 private fun HistoryEntryCard(
     entry: RecordedNotificationEntity,
+    isSelectionMode: Boolean,
+    isSelected: Boolean,
     onClick: () -> Unit,
 ) {
     val message = entry.effectiveMessage()
@@ -296,16 +473,40 @@ private fun HistoryEntryCard(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
+        border = if (isSelectionMode && isSelected) {
+            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+        } else {
+            null
+        },
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            containerColor = if (isSelectionMode && isSelected) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerLow
+            },
         ),
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+                .padding(
+                    start = if (isSelectionMode) 6.dp else 14.dp,
+                    end = 14.dp,
+                    top = 14.dp,
+                    bottom = 14.dp,
+                ),
+            verticalAlignment = Alignment.Top,
         ) {
+            if (isSelectionMode) {
+                Checkbox(
+                    checked = isSelected,
+                    onCheckedChange = { onClick() },
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -426,6 +627,7 @@ private fun HistoryEntryCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
             }
         }
     }

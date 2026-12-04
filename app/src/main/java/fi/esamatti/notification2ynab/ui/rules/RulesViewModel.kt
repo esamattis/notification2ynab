@@ -10,8 +10,11 @@ import fi.esamatti.notification2ynab.data.model.TransactionDirection
 import fi.esamatti.notification2ynab.data.model.YnabFlagColor
 import fi.esamatti.notification2ynab.data.repository.AppRepository
 import fi.esamatti.notification2ynab.data.settings.SettingsStore
+import fi.esamatti.notification2ynab.domain.AiRuleJsonCodec
+import fi.esamatti.notification2ynab.domain.AiRuleParseResult
 import fi.esamatti.notification2ynab.domain.NotificationRegex
 import fi.esamatti.notification2ynab.domain.NotificationRuleEngine
+import fi.esamatti.notification2ynab.domain.ParsedAiRule
 import fi.esamatti.notification2ynab.domain.RuleEvaluationInput
 import fi.esamatti.notification2ynab.domain.RuleMatchResult
 import fi.esamatti.notification2ynab.domain.toRuleEvaluationInput
@@ -112,6 +115,63 @@ data class RuleDraft(
             createdAt = entity.createdAt,
         )
     }
+}
+
+/**
+ * Result of converting a [ParsedAiRule] into an editable [RuleDraft], tracking when an AI-suggested
+ * [unmatchedAccountName] did not match any currently cached open YNAB account.
+ */
+internal data class ImportedRuleDraftResult(
+    val draft: RuleDraft,
+    val unmatchedAccountName: String? = null,
+)
+
+/**
+ * Maps a [ParsedAiRule] into an unsaved [RuleDraft] for the Rule Editor, resolving
+ * [ParsedAiRule.ynabAccountName] against [openAccounts] (exact match first, then case-insensitive)
+ * and falling back to sensible defaults when optional fields are omitted.
+ */
+internal fun buildDraftFromAiRule(
+    parsed: ParsedAiRule,
+    monitoredApps: List<MonitoredAppEntity>,
+    openAccounts: List<YnabAccountEntity>,
+): ImportedRuleDraftResult {
+    val resolvedPackage = parsed.packageName?.takeIf { it.isNotBlank() }
+        ?: monitoredApps.firstOrNull { it.enabled }?.packageName
+        ?: monitoredApps.firstOrNull()?.packageName
+        ?: ""
+
+    val requestedAccountName = parsed.ynabAccountName?.trim()?.takeIf { it.isNotEmpty() }
+    val matchedAccount = if (requestedAccountName != null) {
+        openAccounts.firstOrNull { it.name == requestedAccountName }
+            ?: openAccounts.firstOrNull { it.name.equals(requestedAccountName, ignoreCase = true) }
+    } else {
+        null
+    }
+    val unmatchedAccountName = if (requestedAccountName != null && matchedAccount == null) {
+        requestedAccountName
+    } else {
+        null
+    }
+
+    return ImportedRuleDraftResult(
+        draft = RuleDraft(
+            packageName = resolvedPackage,
+            name = parsed.name.orEmpty(),
+            titleRegex = parsed.titleRegex.orEmpty(),
+            messageRegex = parsed.messageRegex.orEmpty(),
+            ignoreCase = parsed.ignoreCase,
+            direction = parsed.direction,
+            payeeTemplate = parsed.payeeTemplate ?: "{{payee}}",
+            memoTemplate = parsed.memoTemplate ?: RuleDraft.DEFAULT_MEMO_TEMPLATE,
+            ynabAccountId = matchedAccount?.id,
+            ynabAccountName = matchedAccount?.name,
+            ynabFlagColor = parsed.ynabFlagColor,
+            dismissAfterImport = parsed.dismissAfterImport,
+            enabled = matchedAccount != null,
+        ),
+        unmatchedAccountName = unmatchedAccountName,
+    )
 }
 
 /**
@@ -299,6 +359,37 @@ class RulesViewModel(
             customSampleTitle = prefillSampleTitle.orEmpty(),
             customSampleMessage = prefillSampleMessage.orEmpty(),
         )
+    }
+
+    /**
+     * Parses a single AI-generated rule JSON string and opens the Rule Editor prefilled with its
+     * fields without saving immediately.
+     *
+     * @return An inline error message if [rawJson] could not be parsed as a single rule, or `null`
+     *   when the Rule Editor was opened successfully.
+     */
+    fun openNewRuleFromJson(rawJson: String): String? {
+        return when (val parsed = AiRuleJsonCodec.decode(rawJson)) {
+            is AiRuleParseResult.Error -> parsed.message
+            is AiRuleParseResult.Success -> {
+                val state = uiState.value
+                val imported = buildDraftFromAiRule(
+                    parsed = parsed.rule,
+                    monitoredApps = state.monitoredApps,
+                    openAccounts = state.openAccounts,
+                )
+                editorLocalState.value = EditorLocalState(
+                    draft = imported.draft,
+                    isEditing = false,
+                )
+                imported.unmatchedAccountName?.let { missingAccount ->
+                    _snackbarMessages.tryEmit(
+                        "YNAB account \"$missingAccount\" was not found. Select an account in the YNAB tab.",
+                    )
+                }
+                null
+            }
+        }
     }
 
     /** Opens the Rule Editor pre-populated with an existing [rule]. */

@@ -1,5 +1,6 @@
 package fi.esamatti.notification2ynab.ui.rules
 
+import android.content.ClipboardManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,15 +17,21 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.DataObject
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Warning
@@ -40,6 +47,8 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -54,6 +63,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -79,6 +91,8 @@ fun RulesScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var ruleToDelete by remember { mutableStateOf<ParsingRuleEntity?>(null) }
+    var showNewRuleChooser by remember { mutableStateOf(false) }
+    var showImportJsonDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(viewModel, onShowSnackbar) {
         viewModel.snackbarMessages.collect { message ->
@@ -102,7 +116,7 @@ fun RulesScreen(
                     title = "No parsing rules yet",
                     description = "Create a regex and template rule to extract transaction amounts, payees, and memos for YNAB.",
                     primaryLabel = "New Rule",
-                    onPrimaryClick = { viewModel.openNewRule() },
+                    onPrimaryClick = { showNewRuleChooser = true },
                     secondaryLabel = "Test Notification",
                     onSecondaryClick = onOpenTestNotification,
                 )
@@ -156,7 +170,7 @@ fun RulesScreen(
 
         if (uiState.monitoredApps.isNotEmpty() || uiState.groups.isNotEmpty()) {
             ExtendedFloatingActionButton(
-                onClick = { viewModel.openNewRule() },
+                onClick = { showNewRuleChooser = true },
                 icon = { Icon(Icons.Default.Add, contentDescription = null) },
                 text = { Text("New Rule") },
                 modifier = Modifier
@@ -164,6 +178,33 @@ fun RulesScreen(
                     .padding(16.dp),
             )
         }
+    }
+
+    if (showNewRuleChooser) {
+        NewRuleChooserDialog(
+            onCreateManually = {
+                showNewRuleChooser = false
+                viewModel.openNewRule()
+            },
+            onImportFromJson = {
+                showNewRuleChooser = false
+                showImportJsonDialog = true
+            },
+            onDismiss = { showNewRuleChooser = false },
+        )
+    }
+
+    if (showImportJsonDialog) {
+        ImportRuleJsonDialog(
+            onImport = { rawJson ->
+                val error = viewModel.openNewRuleFromJson(rawJson)
+                if (error == null) {
+                    showImportJsonDialog = false
+                }
+                error
+            },
+            onDismiss = { showImportJsonDialog = false },
+        )
     }
 
     uiState.editorState?.let { editorState ->
@@ -598,6 +639,204 @@ private fun matchSummary(rule: ParsingRuleEntity): String {
         .distinct()
     val captures = if (groups.isEmpty()) "no captures" else "captures ${groups.joinToString(", ")}"
     return "$fields · $captures"
+}
+
+/**
+ * Chooser dialog triggered by "New Rule" allowing the user to start with a blank manual editor
+ * or import a single AI-generated rule JSON to prefill the editor.
+ */
+@Composable
+private fun NewRuleChooserDialog(
+    onCreateManually: () -> Unit,
+    onImportFromJson: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("New Rule") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                NewRuleOptionCard(
+                    icon = Icons.Default.Edit,
+                    title = "Create manually",
+                    description = "Configure regex patterns, templates, and YNAB settings in the editor.",
+                    onClick = onCreateManually,
+                )
+                NewRuleOptionCard(
+                    icon = Icons.Default.DataObject,
+                    title = "Import from AI JSON",
+                    description = "Paste a rule JSON generated by an AI chat to prefill the editor.",
+                    onClick = onImportFromJson,
+                )
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
+}
+
+@Composable
+private fun NewRuleOptionCard(
+    icon: ImageVector,
+    title: String,
+    description: String,
+    onClick: () -> Unit,
+) {
+    OutlinedCard(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(24.dp),
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Dialog for pasting a single AI-generated rule JSON object (with clipboard paste support and
+ * inline validation errors) before opening [RuleEditorSheet] prefilled with the parsed rule.
+ */
+@Composable
+private fun ImportRuleJsonDialog(
+    onImport: (String) -> String?,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    var jsonText by remember { mutableStateOf("") }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Import Rule from JSON") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "Paste a single rule JSON object from your AI chat. The rule editor will open prefilled so you can review and test it before saving.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                FilledTonalButton(
+                    onClick = {
+                        val clipboard = context.getSystemService(ClipboardManager::class.java)
+                        val clip = clipboard?.primaryClip
+                        val pasted = if (clip != null && clip.itemCount > 0) {
+                            clip.getItemAt(0).coerceToText(context)?.toString().orEmpty()
+                        } else {
+                            ""
+                        }
+                        if (pasted.isBlank()) {
+                            errorMessage = "Clipboard is empty."
+                        } else {
+                            jsonText = pasted
+                            errorMessage = null
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ContentPaste,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Paste from Clipboard")
+                }
+
+                OutlinedTextField(
+                    value = jsonText,
+                    onValueChange = { value ->
+                        jsonText = value
+                        if (errorMessage != null) errorMessage = null
+                    },
+                    label = { Text("Rule JSON") },
+                    placeholder = { Text("{\"packageName\": \"...\", \"name\": \"...\"}") },
+                    textStyle = TextStyle(fontFamily = FontFamily.Monospace),
+                    minLines = 6,
+                    maxLines = 12,
+                    trailingIcon = if (jsonText.isNotEmpty()) {
+                        {
+                            IconButton(onClick = {
+                                jsonText = ""
+                                errorMessage = null
+                            }) {
+                                Icon(Icons.Default.Close, contentDescription = "Clear JSON")
+                            }
+                        }
+                    } else {
+                        null
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                errorMessage?.let { error ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = error,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(10.dp),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    errorMessage = onImport(jsonText)
+                },
+                enabled = jsonText.isNotBlank(),
+            ) {
+                Text("Prefill Editor")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
 }
 
 /** English ordinal for a 1-based rank: 1st, 2nd, 3rd, 4th, …, 11th, 12th, 13th, 21st, … */
