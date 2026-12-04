@@ -407,4 +407,40 @@ class NotificationRuleEngineTest {
         )
         assertTrue(NotificationRuleEngine.validateRule(validDisabledRule).isEmpty())
     }
+
+    @Test
+    fun `buildTemplateVariables includes built-ins and merges regex captures`() {
+        val input = RuleEvaluationInput(
+            packageName = "fi.nordea.mobilebank",
+            appName = "Nordea",
+            title = "Card payment",
+            message = "Paid 8,61 EUR at Coffee Shop",
+            timestampMillis = sampleTimestampMillis,
+            zoneId = helsinkiZone,
+        )
+
+        val builtInsOnly = NotificationRuleEngine.buildTemplateVariables(input)
+        assertEquals(
+            mapOf(
+                "app" to "Nordea",
+                "title" to "Card payment",
+                "message" to "Paid 8,61 EUR at Coffee Shop",
+                "time" to "15:26",
+            ),
+            builtInsOnly,
+        )
+
+        val withCaptures = NotificationRuleEngine.buildTemplateVariables(
+            input = input,
+            captures = linkedMapOf(
+                "amount" to "8,61",
+                "payee" to "Coffee Shop",
+                "title" to "Overridden",
+            ),
+        )
+        assertEquals("8,61", withCaptures["amount"])
+        assertEquals("Coffee Shop", withCaptures["payee"])
+        assertEquals("Overridden", withCaptures["title"])
+        assertEquals("15:26", withCaptures["time"])
+    }
 }

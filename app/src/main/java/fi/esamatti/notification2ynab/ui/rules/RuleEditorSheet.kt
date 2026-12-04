@@ -1,5 +1,6 @@
 package fi.esamatti.notification2ynab.ui.rules
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -21,14 +23,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.RemoveCircleOutline
-import androidx.compose.material.icons.filled.Science
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenuItem
@@ -42,14 +45,17 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -63,9 +69,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -82,10 +90,47 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
+/** Which regex input receives inserted named capture group snippets. */
+private enum class RegexTargetField {
+    TITLE,
+    MESSAGE,
+}
+
 /** Which template input receives inserted `{{variable}}` chips. */
 private enum class TemplateTargetField {
     PAYEE,
     MEMO,
+}
+
+/** Ordered wizard sections inside [RuleEditorSheet]; users can step through or jump directly. */
+private enum class RuleEditorStep(val label: String) {
+    BASICS("Basics"),
+    MATCHING("Matching"),
+    TEMPLATES("Templates"),
+    YNAB("YNAB"),
+    LIVE_TEST("Live Test"),
+    RECENT("Recent"),
+}
+
+/** Named capture group snippet inserted by the Amount quick-insert button. */
+internal const val AMOUNT_CAPTURE_GROUP_SNIPPET =
+    """(?<amount>(?:[-−+][ \u00A0\u202F]*)?\d+(?:[ \u00A0\u202F]\d{3})*(?:[.,]\d+)*)"""
+
+/** Named capture group snippet inserted by the Payee quick-insert button. */
+internal const val PAYEE_CAPTURE_GROUP_SNIPPET = """(?<payee>.+)"""
+
+/**
+ * Inserts [snippet] at the current cursor position in [value], replacing any active selection,
+ * and places the cursor immediately after the inserted text.
+ */
+internal fun insertAtSelection(value: TextFieldValue, snippet: String): TextFieldValue {
+    val start = value.selection.min.coerceIn(0, value.text.length)
+    val end = value.selection.max.coerceIn(start, value.text.length)
+    val updatedText = value.text.substring(0, start) + snippet + value.text.substring(end)
+    return TextFieldValue(
+        text = updatedText,
+        selection = TextRange(start + snippet.length),
+    )
 }
 
 private val EDITOR_TIME_FORMATTER: DateTimeFormatter =
@@ -133,10 +178,49 @@ fun RuleEditorSheet(
     onNavigateToSettings: () -> Unit,
 ) {
     val draft = editorState.draft
+    var currentStep by remember { mutableStateOf(RuleEditorStep.BASICS) }
     var appDropdownExpanded by remember { mutableStateOf(false) }
     var accountDropdownExpanded by remember { mutableStateOf(false) }
+    var activeRegexField by remember { mutableStateOf(RegexTargetField.MESSAGE) }
     var activeTemplateField by remember { mutableStateOf(TemplateTargetField.PAYEE) }
-    var liveTestExpanded by remember { mutableStateOf(true) }
+    var validationBannerExpanded by remember { mutableStateOf(false) }
+
+    var titleRegexValue by remember(draft.id) {
+        mutableStateOf(TextFieldValue(draft.titleRegex, TextRange(draft.titleRegex.length)))
+    }
+    if (titleRegexValue.text != draft.titleRegex) {
+        titleRegexValue = TextFieldValue(draft.titleRegex, TextRange(draft.titleRegex.length))
+    }
+
+    var messageRegexValue by remember(draft.id) {
+        mutableStateOf(TextFieldValue(draft.messageRegex, TextRange(draft.messageRegex.length)))
+    }
+    if (messageRegexValue.text != draft.messageRegex) {
+        messageRegexValue = TextFieldValue(draft.messageRegex, TextRange(draft.messageRegex.length))
+    }
+
+    fun insertRegexSnippet(snippet: String) {
+        when (activeRegexField) {
+            RegexTargetField.TITLE -> {
+                val updated = insertAtSelection(titleRegexValue, snippet)
+                titleRegexValue = updated
+                onUpdateDraft { it.copy(titleRegex = updated.text) }
+            }
+            RegexTargetField.MESSAGE -> {
+                val updated = insertAtSelection(messageRegexValue, snippet)
+                messageRegexValue = updated
+                onUpdateDraft { it.copy(messageRegex = updated.text) }
+            }
+        }
+    }
+
+    // Hoisted per-section scroll states so jumping between wizard sections preserves each position.
+    val basicsScrollState = rememberScrollState()
+    val matchingScrollState = rememberScrollState()
+    val templatesScrollState = rememberScrollState()
+    val ynabScrollState = rememberScrollState()
+    val liveTestScrollState = rememberScrollState()
+    val recentScrollState = rememberScrollState()
 
     val selectedApp = monitoredApps.firstOrNull { it.packageName == draft.packageName }
     val selectedAppLabel = selectedApp?.appName ?: draft.packageName.ifBlank { "Select app" }
@@ -147,6 +231,8 @@ fun RuleEditorSheet(
     val matchedRecentCount = remember(editorState.recentResults) {
         editorState.recentResults.count { it.matchResult is RuleMatchResult.Matched }
     }
+    val steps = RuleEditorStep.entries
+    val canSave = !editorState.isSaving && editorState.validationErrors.isEmpty()
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -172,22 +258,121 @@ fun RuleEditorSheet(
                     actions = {
                         TextButton(
                             onClick = { onSave(draft) },
-                            enabled = !editorState.isSaving && editorState.validationErrors.isEmpty(),
+                            enabled = canSave,
                         ) {
                             Text(if (editorState.isSaving) "Saving..." else "Save")
                         }
                     },
                 )
             },
+            bottomBar = {
+                WizardBottomBar(
+                    currentStep = currentStep,
+                    totalSteps = steps.size,
+                    validationErrors = editorState.validationErrors,
+                    validationExpanded = validationBannerExpanded,
+                    onToggleValidationExpanded = {
+                        validationBannerExpanded = !validationBannerExpanded
+                    },
+                    canSave = canSave,
+                    isSaving = editorState.isSaving,
+                    onBack = {
+                        val prev = currentStep.ordinal - 1
+                        if (prev >= 0) currentStep = steps[prev]
+                    },
+                    onNext = {
+                        val next = currentStep.ordinal + 1
+                        if (next < steps.size) currentStep = steps[next]
+                    },
+                    onSave = { onSave(draft) },
+                )
+            },
         ) { innerPadding ->
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                    .padding(innerPadding),
             ) {
+                PrimaryScrollableTabRow(
+                    selectedTabIndex = currentStep.ordinal,
+                    edgePadding = 12.dp,
+                ) {
+                    steps.forEachIndexed { index, step ->
+                        val tabTitle = if (step == RuleEditorStep.RECENT && editorState.recentResults.isNotEmpty()) {
+                            "${index + 1}. ${step.label} ($matchedRecentCount/${editorState.recentResults.size})"
+                        } else {
+                            "${index + 1}. ${step.label}"
+                        }
+                        Tab(
+                            selected = currentStep == step,
+                            onClick = { currentStep = step },
+                            text = { Text(tabTitle, maxLines = 1) },
+                        )
+                    }
+                }
+
+                when (currentStep) {
+                    RuleEditorStep.BASICS -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(basicsScrollState)
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                // Prominent rule enabled card at top
+                Card(
+                    onClick = { onUpdateDraft { it.copy(enabled = !it.enabled) } },
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (draft.enabled) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        },
+                        contentColor = if (draft.enabled) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = if (draft.enabled) "Rule enabled" else "Rule disabled",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = if (draft.enabled) {
+                                    "Live notifications matching this rule will be imported to YNAB."
+                                } else {
+                                    "Disabled rules are skipped for live imports. Requires a YNAB account to enable."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        Switch(
+                            checked = draft.enabled,
+                            onCheckedChange = { checked ->
+                                onUpdateDraft { it.copy(enabled = checked) }
+                            },
+                        )
+                    }
+                }
+
                 // Rule name
                 OutlinedTextField(
                     value = draft.name,
@@ -301,30 +486,100 @@ fun RuleEditorSheet(
                     )
                 }
 
-                // Regex inputs
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Spacer(modifier = Modifier.height(16.dp))
+                        }
+                    }
+
+                    RuleEditorStep.MATCHING -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(matchingScrollState)
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = "Matching Patterns",
+                                style = MaterialTheme.typography.labelLarge,
+                            )
                     Text(
-                        text = "Matching Patterns",
-                        style = MaterialTheme.typography.labelLarge,
+                        text = "Tap to insert a capture group into ${if (activeRegexField == RegexTargetField.TITLE) "Title" else "Message"} regex:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        AssistChip(
+                            onClick = { insertRegexSnippet(AMOUNT_CAPTURE_GROUP_SNIPPET) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = "Amount (?<amount>...)",
+                                    fontFamily = FontFamily.Monospace,
+                                )
+                            },
+                        )
+                        AssistChip(
+                            onClick = { insertRegexSnippet(PAYEE_CAPTURE_GROUP_SNIPPET) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = "Payee (?<payee>...)",
+                                    fontFamily = FontFamily.Monospace,
+                                )
+                            },
+                        )
+                    }
                     OutlinedTextField(
-                        value = draft.titleRegex,
-                        onValueChange = { value -> onUpdateDraft { it.copy(titleRegex = value) } },
+                        value = titleRegexValue,
+                        onValueChange = { value ->
+                            titleRegexValue = value
+                            onUpdateDraft { it.copy(titleRegex = value.text) }
+                        },
                         label = { Text("Title Regex (optional)") },
                         placeholder = { Text("e.g. Payment at (?<payee>.+)") },
                         textStyle = TextStyle(fontFamily = FontFamily.Monospace),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { focusState ->
+                                if (focusState.isFocused) {
+                                    activeRegexField = RegexTargetField.TITLE
+                                }
+                            },
                     )
                     OutlinedTextField(
-                        value = draft.messageRegex,
-                        onValueChange = { value -> onUpdateDraft { it.copy(messageRegex = value) } },
+                        value = messageRegexValue,
+                        onValueChange = { value ->
+                            messageRegexValue = value
+                            onUpdateDraft { it.copy(messageRegex = value.text) }
+                        },
                         label = { Text("Message Regex (optional)") },
                         placeholder = { Text("e.g. (?<amount>-?\\d+[.,]\\d{2})\\s*€ at (?<payee>.+)") },
                         textStyle = TextStyle(fontFamily = FontFamily.Monospace),
                         supportingText = {
                             Text("Include a (?<amount>...) named group in title or message regex.")
                         },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { focusState ->
+                                if (focusState.isFocused) {
+                                    activeRegexField = RegexTargetField.MESSAGE
+                                }
+                            },
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -349,14 +604,22 @@ fun RuleEditorSheet(
                             },
                         )
                     }
-                }
+                            Spacer(modifier = Modifier.height(16.dp))
+                        }
+                    }
 
-                // Templates + variable chips
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Transaction Templates",
-                        style = MaterialTheme.typography.labelLarge,
-                    )
+                    RuleEditorStep.TEMPLATES -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(templatesScrollState)
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = "Transaction Templates",
+                                style = MaterialTheme.typography.labelLarge,
+                            )
 
                     val builtIns = remember { NotificationTemplate.BUILT_IN_VARIABLES.toList() }
                     val customGroups = editorState.discoveredGroups.filterNot { it in builtIns }
@@ -418,7 +681,7 @@ fun RuleEditorSheet(
                         value = draft.memoTemplate,
                         onValueChange = { value -> onUpdateDraft { it.copy(memoTemplate = value) } },
                         label = { Text("Memo Template (optional)") },
-                        placeholder = { Text("e.g. {{app}} {{time}}: {{message}}") },
+                        placeholder = { Text("e.g. [{{time}}] {{title}}") },
                         modifier = Modifier
                             .fillMaxWidth()
                             .onFocusChanged { focusState ->
@@ -427,14 +690,24 @@ fun RuleEditorSheet(
                                 }
                             },
                     )
-                }
+                            Spacer(modifier = Modifier.height(16.dp))
+                        }
+                    }
 
-                // Target YNAB Account
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "YNAB Destination",
-                        style = MaterialTheme.typography.labelLarge,
-                    )
+                    RuleEditorStep.YNAB -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(ynabScrollState)
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            // Target YNAB Account
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = "YNAB Destination",
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
                     if (openAccounts.isEmpty()) {
                         OutlinedCard(modifier = Modifier.fillMaxWidth()) {
                             Column(
@@ -583,186 +856,285 @@ fun RuleEditorSheet(
                             },
                         )
                     }
+                }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Rule enabled",
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                            Text(
-                                text = "Only enabled rules import live notifications. Requires a YNAB account.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            Spacer(modifier = Modifier.height(16.dp))
                         }
-                        Switch(
-                            checked = draft.enabled,
-                            onCheckedChange = { checked ->
-                                onUpdateDraft { it.copy(enabled = checked) }
+                    }
+
+                    RuleEditorStep.LIVE_TEST -> {
+                        LiveTestStepContent(
+                            editorState = editorState,
+                            scrollState = liveTestScrollState,
+                            onUpdateCustomSample = onUpdateCustomSample,
+                        )
+                    }
+
+                    RuleEditorStep.RECENT -> {
+                        RecentNotificationsStepContent(
+                            recentResults = editorState.recentResults,
+                            scrollState = recentScrollState,
+                            onSelectNotification = { title, message ->
+                                onUpdateCustomSample(title, message)
+                                currentStep = RuleEditorStep.LIVE_TEST
                             },
                         )
                     }
                 }
+            }
+        }
+    }
+}
 
-                // Inline live validation errors
-                if (editorState.validationErrors.isNotEmpty()) {
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.errorContainer,
-                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                        ),
-                        modifier = Modifier.fillMaxWidth(),
+/**
+ * Bottom navigation bar for the Rule Editor wizard with an expandable validation error summary
+ * and Back / Next / Save controls.
+ */
+@Composable
+private fun WizardBottomBar(
+    currentStep: RuleEditorStep,
+    totalSteps: Int,
+    validationErrors: List<String>,
+    validationExpanded: Boolean,
+    onToggleValidationExpanded: () -> Unit,
+    canSave: Boolean,
+    isSaving: Boolean,
+    onBack: () -> Unit,
+    onNext: () -> Unit,
+    onSave: () -> Unit,
+) {
+    Surface(
+        tonalElevation = 2.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            if (validationErrors.isNotEmpty()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onToggleValidationExpanded),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Row(
+                                modifier = Modifier.weight(1f),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.ErrorOutline,
                                     contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
+                                    modifier = Modifier.size(16.dp),
                                 )
                                 Text(
-                                    text = "Fix before saving",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                            }
-                            editorState.validationErrors.forEach { error ->
-                                Text(
-                                    text = "• $error",
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                HorizontalDivider()
-
-                // Live Test Panel
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { liveTestExpanded = !liveTestExpanded }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Science,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp),
-                            )
-                            Column {
-                                Text(
-                                    text = "Live Test Panel",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                Text(
-                                    text = if (editorState.recentResults.isEmpty()) {
-                                        "Test with a custom sample below"
+                                    text = if (validationErrors.size == 1) {
+                                        validationErrors.first()
                                     } else {
-                                        "$matchedRecentCount / ${editorState.recentResults.size} recent notifications matched"
+                                        "${validationErrors.size} issues to fix before saving"
                                     },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
+                            Icon(
+                                imageVector = if (validationExpanded) {
+                                    Icons.Default.ExpandMore
+                                } else {
+                                    Icons.Default.ExpandLess
+                                },
+                                contentDescription = if (validationExpanded) {
+                                    "Collapse validation issues"
+                                } else {
+                                    "Expand validation issues"
+                                },
+                                modifier = Modifier.size(18.dp),
+                            )
                         }
-                        Icon(
-                            imageVector = if (liveTestExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                            contentDescription = if (liveTestExpanded) "Collapse live tester" else "Expand live tester",
-                        )
-                    }
-
-                    if (liveTestExpanded) {
-                        // Custom sample tester
-                        OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                        if (validationExpanded) {
                             Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 120.dp)
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
-                                Text(
-                                    text = "Custom Sample",
-                                    style = MaterialTheme.typography.labelLarge,
-                                )
-                                OutlinedTextField(
-                                    value = editorState.customSampleTitle,
-                                    onValueChange = { title ->
-                                        onUpdateCustomSample(title, editorState.customSampleMessage)
-                                    },
-                                    label = { Text("Sample Title") },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                                OutlinedTextField(
-                                    value = editorState.customSampleMessage,
-                                    onValueChange = { message ->
-                                        onUpdateCustomSample(editorState.customSampleTitle, message)
-                                    },
-                                    label = { Text("Sample Message") },
-                                    minLines = 2,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-
-                                editorState.customSampleResult?.let { result ->
-                                    LiveMatchResultBox(result = result)
+                                validationErrors.forEach { error ->
+                                    Text(
+                                        text = "• $error",
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
                                 }
                             }
                         }
-
-                        // Recent recorded notifications for the selected package
-                        Text(
-                            text = "Recent Recorded Notifications (${editorState.recentResults.size})",
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                        if (editorState.recentResults.isEmpty()) {
-                            Text(
-                                text = "No recorded notifications for this app yet. Once notifications arrive (or you send a Test Notification), they will appear here for live testing.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        } else {
-                            Text(
-                                text = "Tap any notification to load it into the Custom Sample box above.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            editorState.recentResults.forEach { item ->
-                                RecentNotificationTestCard(
-                                    item = item,
-                                    onClick = {
-                                        onUpdateCustomSample(
-                                            item.notification.title.orEmpty(),
-                                            item.notification.effectiveMessage(),
-                                        )
-                                    },
-                                )
-                            }
-                        }
                     }
                 }
+            }
 
-                Spacer(modifier = Modifier.height(24.dp))
+            HorizontalDivider()
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                OutlinedButton(
+                    onClick = onBack,
+                    enabled = currentStep.ordinal > 0,
+                ) {
+                    Text("Back")
+                }
+
+                Text(
+                    text = "Step ${currentStep.ordinal + 1} of $totalSteps",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                if (currentStep.ordinal < totalSteps - 1) {
+                    Button(onClick = onNext) {
+                        Text("Next")
+                    }
+                } else {
+                    Button(
+                        onClick = onSave,
+                        enabled = canSave,
+                    ) {
+                        Text(if (isSaving) "Saving..." else "Save")
+                    }
+                }
             }
         }
+    }
+}
+
+/**
+ * Scrollable Live Test wizard step containing the custom sample tester, live match output,
+ * and a table of available `{{variable}}` values.
+ */
+@Composable
+private fun LiveTestStepContent(
+    editorState: RuleEditorState,
+    scrollState: ScrollState,
+    onUpdateCustomSample: (title: String, message: String) -> Unit,
+) {
+    val customCapturedKeys = remember(editorState.customSampleResult) {
+        when (val result = editorState.customSampleResult) {
+            is RuleMatchResult.Matched -> result.captures.keys
+            is RuleMatchResult.InvalidMatch -> result.captures.keys
+            RuleMatchResult.NoMatch, null -> emptySet()
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(scrollState)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "Custom Sample",
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                OutlinedTextField(
+                    value = editorState.customSampleTitle,
+                    onValueChange = { title ->
+                        onUpdateCustomSample(title, editorState.customSampleMessage)
+                    },
+                    label = { Text("Sample Title") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = editorState.customSampleMessage,
+                    onValueChange = { message ->
+                        onUpdateCustomSample(editorState.customSampleTitle, message)
+                    },
+                    label = { Text("Sample Message") },
+                    minLines = 2,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                editorState.customSampleResult?.let { result ->
+                    LiveMatchResultBox(result = result)
+                }
+
+                TemplateVariablesTable(
+                    variables = editorState.customSampleVariables,
+                    capturedKeys = customCapturedKeys,
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+    }
+}
+
+/**
+ * Scrollable Recent Recorded Notifications wizard step showing live match results and resolved
+ * variable tables for historical notifications of the selected app.
+ */
+@Composable
+private fun RecentNotificationsStepContent(
+    recentResults: List<NotificationLiveTestResult>,
+    scrollState: ScrollState,
+    onSelectNotification: (title: String, message: String) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(scrollState)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = "Recent Recorded Notifications (${recentResults.size})",
+            style = MaterialTheme.typography.labelLarge,
+        )
+        if (recentResults.isEmpty()) {
+            Text(
+                text = "No recorded notifications for this app yet. Once notifications arrive (or you send a Test Notification), they will appear here for live testing.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            Text(
+                text = "Tap any notification to load it into Live Test.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            recentResults.forEach { item ->
+                RecentNotificationTestCard(
+                    item = item,
+                    onClick = {
+                        onSelectNotification(
+                            item.notification.title.orEmpty(),
+                            item.notification.effectiveMessage(),
+                        )
+                    },
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
     }
 }
 
@@ -828,6 +1200,96 @@ private fun RecentNotificationTestCard(
                     )
                 }
                 RuleMatchResult.NoMatch -> Unit
+            }
+            val capturedKeys = when (val result = item.matchResult) {
+                is RuleMatchResult.Matched -> result.captures.keys
+                is RuleMatchResult.InvalidMatch -> result.captures.keys
+                RuleMatchResult.NoMatch -> emptySet()
+            }
+            TemplateVariablesTable(
+                variables = item.variables,
+                capturedKeys = capturedKeys,
+            )
+        }
+    }
+}
+
+/**
+ * Compact two-column table displaying resolved `{{variable}}` names and values for a notification.
+ * Variables extracted by regex capture groups ([capturedKeys]) are highlighted so users can
+ * distinguish regex captures from built-in notification fields.
+ */
+@Composable
+private fun TemplateVariablesTable(
+    variables: Map<String, String>,
+    capturedKeys: Set<String>,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        shape = RoundedCornerShape(8.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "Variable",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(0.38f),
+                )
+                Text(
+                    text = "Value",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(0.62f),
+                )
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+            val entries = variables.entries.toList()
+            entries.forEachIndexed { index, (name, value) ->
+                val isCaptured = name in capturedKeys
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Text(
+                        text = "{{$name}}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = if (isCaptured) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (isCaptured) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.weight(0.38f),
+                    )
+                    Text(
+                        text = value.ifEmpty { "—" },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (value.isEmpty()) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(0.62f),
+                    )
+                }
+                if (index < entries.lastIndex) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                }
             }
         }
     }

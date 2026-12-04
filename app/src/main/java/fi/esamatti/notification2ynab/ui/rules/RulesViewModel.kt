@@ -58,7 +58,7 @@ data class RuleDraft(
     val ignoreCase: Boolean = true,
     val direction: TransactionDirection = TransactionDirection.EXPENSE,
     val payeeTemplate: String = "{{payee}}",
-    val memoTemplate: String = "",
+    val memoTemplate: String = DEFAULT_MEMO_TEMPLATE,
     val ynabAccountId: String? = null,
     val ynabAccountName: String? = null,
     val ynabFlagColor: YnabFlagColor? = null,
@@ -89,6 +89,9 @@ data class RuleDraft(
     )
 
     companion object {
+        /** Default memo template pre-filled for newly created rules. */
+        const val DEFAULT_MEMO_TEMPLATE = "[{{time}}] {{title}}"
+
         /** Builds an editable [RuleDraft] from an existing persisted [ParsingRuleEntity]. */
         fun fromEntity(entity: ParsingRuleEntity): RuleDraft = RuleDraft(
             id = entity.id,
@@ -112,11 +115,13 @@ data class RuleDraft(
 }
 
 /**
- * Live evaluation result of the current [RuleDraft] against a recorded historical notification.
+ * Live evaluation result of the current [RuleDraft] against a recorded historical notification,
+ * including the resolved template [variables] (`{{name}}` -> value) for display in the editor.
  */
 data class NotificationLiveTestResult(
     val notification: RecordedNotificationEntity,
     val matchResult: RuleMatchResult,
+    val variables: Map<String, String>,
 )
 
 /**
@@ -131,6 +136,7 @@ data class RuleEditorState(
     val customSampleTitle: String,
     val customSampleMessage: String,
     val customSampleResult: RuleMatchResult?,
+    val customSampleVariables: Map<String, String>,
     val recentResults: List<NotificationLiveTestResult>,
     val hasAttemptedSave: Boolean,
     val isSaving: Boolean,
@@ -465,27 +471,39 @@ class RulesViewModel(
         val appName = appsByPackage[local.draft.packageName]?.appName
             ?: local.draft.packageName.ifBlank { "App" }
 
+        val customSampleInput = RuleEvaluationInput(
+            packageName = local.draft.packageName,
+            appName = appName,
+            title = local.customSampleTitle,
+            message = local.customSampleMessage,
+            timestampMillis = System.currentTimeMillis(),
+        )
+
         val customSampleResult = if (
             local.customSampleTitle.isNotBlank() || local.customSampleMessage.isNotBlank()
         ) {
-            val input = RuleEvaluationInput(
-                packageName = local.draft.packageName,
-                appName = appName,
-                title = local.customSampleTitle,
-                message = local.customSampleMessage,
-                timestampMillis = System.currentTimeMillis(),
-            )
-            NotificationRuleEngine.testSingleRule(input, draftEntity)
+            NotificationRuleEngine.testSingleRule(customSampleInput, draftEntity)
         } else {
             null
         }
 
+        val customSampleVariables = NotificationRuleEngine.buildTemplateVariables(
+            input = customSampleInput,
+            captures = extractCaptures(customSampleResult),
+        )
+
         val recentResults = recentNotifications.map { notification ->
+            val input = notification.toRuleEvaluationInput()
+            val matchResult = NotificationRuleEngine.testSingleRule(
+                input = input,
+                rule = draftEntity,
+            )
             NotificationLiveTestResult(
                 notification = notification,
-                matchResult = NotificationRuleEngine.testSingleRule(
-                    input = notification.toRuleEvaluationInput(),
-                    rule = draftEntity,
+                matchResult = matchResult,
+                variables = NotificationRuleEngine.buildTemplateVariables(
+                    input = input,
+                    captures = extractCaptures(matchResult),
                 ),
             )
         }
@@ -498,10 +516,17 @@ class RulesViewModel(
             customSampleTitle = local.customSampleTitle,
             customSampleMessage = local.customSampleMessage,
             customSampleResult = customSampleResult,
+            customSampleVariables = customSampleVariables,
             recentResults = recentResults,
             hasAttemptedSave = local.hasAttemptedSave,
             isSaving = local.isSaving,
         )
+    }
+
+    private fun extractCaptures(result: RuleMatchResult?): Map<String, String> = when (result) {
+        is RuleMatchResult.Matched -> result.captures
+        is RuleMatchResult.InvalidMatch -> result.captures
+        RuleMatchResult.NoMatch, null -> emptyMap()
     }
 
     private data class BaseRulesData(

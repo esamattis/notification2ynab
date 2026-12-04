@@ -242,6 +242,28 @@ object NotificationRuleEngine {
         rule: ParsingRuleEntity,
     ): RuleMatchResult = evaluateSingle(input, rule)
 
+    /**
+     * Builds the ordered map of template variables (`{{name}}` -> value) available for [input]
+     * and the given regex [captures], matching the exact precedence used during rule evaluation:
+     * built-ins (`app`, `title`, `message`, `time`) followed by captured groups (including `amount`).
+     */
+    fun buildTemplateVariables(
+        input: RuleEvaluationInput,
+        captures: Map<String, String> = emptyMap(),
+    ): Map<String, String> {
+        val zonedTime = Instant.ofEpochMilli(input.timestampMillis).atZone(input.zoneId)
+        val clockTime = TIME_FORMATTER.format(zonedTime)
+        return LinkedHashMap<String, String>(
+            NotificationTemplate.BUILT_IN_VARIABLES.size + captures.size,
+        ).apply {
+            put("app", input.appName)
+            put("title", input.title)
+            put("message", input.message)
+            put("time", clockTime)
+            putAll(captures)
+        }
+    }
+
     private fun evaluateSingle(
         input: RuleEvaluationInput,
         rule: ParsingRuleEntity,
@@ -328,16 +350,7 @@ object NotificationRuleEngine {
         val dateIso = DATE_FORMATTER.format(zonedTime)
         val clockTime = TIME_FORMATTER.format(zonedTime)
 
-        val templateValues = LinkedHashMap<String, String>(
-            NotificationTemplate.BUILT_IN_VARIABLES.size + mergedCaptures.size,
-        ).apply {
-            put("app", input.appName)
-            put("title", input.title)
-            put("message", input.message)
-            put("time", clockTime)
-            put("amount", rawAmount)
-            putAll(mergedCaptures)
-        }
+        val templateValues = buildTemplateVariables(input, mergedCaptures)
 
         val payeeResult = NotificationTemplate.renderTemplate(rule.payeeTemplate, templateValues)
         if (!payeeResult.isComplete) {
