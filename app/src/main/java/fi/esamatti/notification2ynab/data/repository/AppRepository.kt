@@ -3,6 +3,7 @@ package fi.esamatti.notification2ynab.data.repository
 import fi.esamatti.notification2ynab.data.db.AppDatabase
 import fi.esamatti.notification2ynab.data.db.MonitoredAppDao
 import fi.esamatti.notification2ynab.data.db.MonitoredAppEntity
+import fi.esamatti.notification2ynab.data.db.PackageNotificationCount
 import fi.esamatti.notification2ynab.data.db.PackageRuleCount
 import fi.esamatti.notification2ynab.data.db.ParsingRuleDao
 import fi.esamatti.notification2ynab.data.db.ParsingRuleEntity
@@ -129,6 +130,10 @@ class AppRepository(
     }
 
     // --- Recorded notifications ---
+
+    /** Observes the total number of recorded notifications grouped by originating package name. */
+    fun observeNotificationCountsByPackage(): Flow<List<PackageNotificationCount>> =
+        recordedNotificationDao.observeCountsByPackage()
 
     fun observeRecentNotifications(limit: Int = 200): Flow<List<RecordedNotificationEntity>> =
         recordedNotificationDao.observeRecent(limit)

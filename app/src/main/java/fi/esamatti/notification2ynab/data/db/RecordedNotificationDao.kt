@@ -7,8 +7,25 @@ import androidx.room.Update
 import fi.esamatti.notification2ynab.data.model.NotificationStatus
 import kotlinx.coroutines.flow.Flow
 
+/**
+ * Aggregated count of recorded notifications grouped by originating package name.
+ */
+data class PackageNotificationCount(
+    val packageName: String,
+    val count: Int,
+)
+
 @Dao
 interface RecordedNotificationDao {
+    @Query(
+        """
+        SELECT packageName, COUNT(*) AS count
+        FROM recorded_notifications
+        GROUP BY packageName
+        """
+    )
+    fun observeCountsByPackage(): Flow<List<PackageNotificationCount>>
+
     @Query("SELECT * FROM recorded_notifications ORDER BY receivedAt DESC, id DESC LIMIT :limit")
     fun observeRecent(limit: Int = 200): Flow<List<RecordedNotificationEntity>>
 
