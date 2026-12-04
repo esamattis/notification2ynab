@@ -74,13 +74,13 @@ import fi.esamatti.notification2ynab.ui.testnotification.TestNotificationDialog
 import fi.esamatti.notification2ynab.ui.testnotification.TestNotificationViewModel
 import kotlinx.coroutines.launch
 
-/** Top-level destinations rendered in the bottom [NavigationBar]. */
+/** Top-level destinations rendered in the bottom [NavigationBar], in display order. */
 private enum class MainTab(
     val label: String,
     val icon: ImageVector,
 ) {
-    APPS("Apps", Icons.Default.Apps),
     RULES("Rules", Icons.Default.Tune),
+    APPS("Apps", Icons.Default.Apps),
     HISTORY("History", Icons.Default.History),
     SETTINGS("Settings", Icons.Default.Settings),
 }
@@ -106,7 +106,7 @@ fun Notification2YnabRoot(
     val settingsViewModel: SettingsViewModel = viewModel(factory = viewModelFactory)
     val testNotificationViewModel: TestNotificationViewModel = viewModel(factory = viewModelFactory)
 
-    var selectedTab by rememberSaveable { mutableStateOf(MainTab.APPS) }
+    var selectedTab by rememberSaveable { mutableStateOf(MainTab.RULES) }
     var showTestNotificationDialog by rememberSaveable { mutableStateOf(false) }
     var hasNotificationAccess by remember {
         mutableStateOf(NotificationAccessHelper.isNotificationAccessGranted(context))
