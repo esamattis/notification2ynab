@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.2.0
+
+_2026-12-04_
+
+### Features
+
+- Export and import backups from Settings. A backup holds your monitored apps, rules, recorded notifications and settings, so you can reinstall the app without losing them. Your YNAB token is not included, so enter it again after importing into a new install. Importing replaces all data on the device.
+
+### Fixes
+
+- Rules whose regex mentions a named group inside an `(?x)` comment now match instead of failing.
+- A second identical payment is no longer dropped as an in-place update when the earlier notification was removed while the app was not listening, such as across a reboot.
+
 ## v0.1.0
 
 _2026-12-04_
