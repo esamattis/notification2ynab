@@ -2,6 +2,8 @@
 
 Android app that listens to payment notifications from selected apps and inserts transactions directly into [YNAB](https://www.ynab.com/) via the YNAB REST API (`https://api.ynab.com/v1`).
 
+**Download:** Get the latest `.apk` from [GitHub Releases](https://github.com/esamattis/notification2ynab/releases).
+
 ## Features
 
 - **Selective app monitoring**: Toggle which installed apps to listen to (includes a preconfigured Google Wallet starter rule).
