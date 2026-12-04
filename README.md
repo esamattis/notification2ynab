@@ -32,4 +32,4 @@ Android app that listens to payment notifications from selected apps and inserts
 
 <img width="500" alt="image" src="https://github.com/user-attachments/assets/5a474c55-696a-4eaa-a9d2-9543eff69130" />
 
-
+<img width="500" alt="image" src="https://github.com/user-attachments/assets/6a06685e-f6cb-4044-ac02-08f8196fef27" />
