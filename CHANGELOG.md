@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.4.0
+
+_2026-12-04_
+
+### Features
+
+- Rule cards show the title and message regexes in small monospace text.
+- The app now opens on Rules, which comes before Apps in the bottom bar.
+- The Message Regex field in the Rule Editor is four lines tall, so longer patterns are easier to read.
+
 ## v0.3.0
 
 _2026-12-04_
