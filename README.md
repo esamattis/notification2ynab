@@ -26,10 +26,10 @@ Android app that listens to payment notifications from selected apps and inserts
 ```
 
 
-<img width="1080" height="2340" alt="image" src="https://github.com/user-attachments/assets/4334cb85-f165-4803-87cb-992c3c09f58c" />
+<img width="500" alt="image" src="https://github.com/user-attachments/assets/4334cb85-f165-4803-87cb-992c3c09f58c" />
 
-<img width="1080" height="2340" alt="image" src="https://github.com/user-attachments/assets/315d8d89-9f54-4b60-a062-3bf88d297952" />
+<img width="500" alt="image" src="https://github.com/user-attachments/assets/315d8d89-9f54-4b60-a062-3bf88d297952" />
 
-<img width="1080" height="2340" alt="image" src="https://github.com/user-attachments/assets/5a474c55-696a-4eaa-a9d2-9543eff69130" />
+<img width="500" alt="image" src="https://github.com/user-attachments/assets/5a474c55-696a-4eaa-a9d2-9543eff69130" />
 
 
