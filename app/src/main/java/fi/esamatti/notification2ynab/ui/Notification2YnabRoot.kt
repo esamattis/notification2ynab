@@ -1,6 +1,7 @@
 package fi.esamatti.notification2ynab.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -64,6 +65,7 @@ import fi.esamatti.notification2ynab.ui.apps.AppsScreen
 import fi.esamatti.notification2ynab.ui.apps.AppsViewModel
 import fi.esamatti.notification2ynab.ui.history.HistoryScreen
 import fi.esamatti.notification2ynab.ui.history.HistoryViewModel
+import fi.esamatti.notification2ynab.ui.rules.RuleEditorSheet
 import fi.esamatti.notification2ynab.ui.rules.RulesScreen
 import fi.esamatti.notification2ynab.ui.rules.RulesViewModel
 import fi.esamatti.notification2ynab.ui.settings.SettingsScreen
@@ -114,6 +116,7 @@ fun Notification2YnabRoot(
     }
     var batteryBannerDismissed by rememberSaveable { mutableStateOf(false) }
     val isListenerConnected by NotificationDismissBus.isListenerConnected.collectAsStateWithLifecycle()
+    val rulesUiState by rulesViewModel.uiState.collectAsStateWithLifecycle()
 
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
@@ -138,8 +141,9 @@ fun Notification2YnabRoot(
         }
     }
 
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
         topBar = {
             TopAppBar(
                 title = { Text("Notification2YNAB") },
@@ -204,7 +208,6 @@ fun Notification2YnabRoot(
                     viewModel = rulesViewModel,
                     onShowSnackbar = showSnackbar,
                     onNavigateToApps = { selectedTab = MainTab.APPS },
-                    onNavigateToSettings = { selectedTab = MainTab.SETTINGS },
                     onOpenTestNotification = { showTestNotificationDialog = true },
                     modifier = Modifier.weight(1f),
                 )
@@ -229,6 +232,23 @@ fun Notification2YnabRoot(
                     modifier = Modifier.weight(1f),
                 )
             }
+        }
+        }
+
+        // Hosted at the root above the main Scaffold rather than in a platform Dialog so
+        // the full-screen editor inherits the activity's edge-to-edge window and insets.
+        rulesUiState.editorState?.let { editorState ->
+            RuleEditorSheet(
+                editorState = editorState,
+                monitoredApps = rulesUiState.monitoredApps,
+                openAccounts = rulesUiState.openAccounts,
+                hasYnabPlanConfigured = rulesUiState.hasYnabPlanConfigured,
+                onUpdateDraft = rulesViewModel::updateDraft,
+                onUpdateCustomSample = rulesViewModel::updateCustomSample,
+                onSave = rulesViewModel::saveRule,
+                onDismiss = rulesViewModel::dismissEditor,
+                onNavigateToSettings = { selectedTab = MainTab.SETTINGS },
+            )
         }
     }
 

@@ -1,5 +1,6 @@
 package fi.esamatti.notification2ynab.ui.rules
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -76,8 +78,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import fi.esamatti.notification2ynab.data.db.MonitoredAppEntity
 import fi.esamatti.notification2ynab.data.db.YnabAccountEntity
 import fi.esamatti.notification2ynab.data.model.TransactionDirection
@@ -161,8 +161,12 @@ internal fun YnabFlagColor.displayLabel(): String = when (this) {
 }
 
 /**
- * Full-screen dialog for creating or editing a parsing rule with inline validation and a
+ * Full-screen editor overlay for creating or editing a parsing rule with inline validation and a
  * real-time Live Test Panel against a custom sample and recent recorded notifications.
+ *
+ * Rendered directly inside the main activity's edge-to-edge Compose tree (rather than a platform
+ * `Dialog`) so it fills the activity window and receives accurate status bar, navigation bar, and
+ * IME insets across 3-button and gesture navigation.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -234,18 +238,11 @@ fun RuleEditorSheet(
     val steps = RuleEditorStep.entries
     val canSave = !editorState.isSaving && editorState.validationErrors.isEmpty()
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            dismissOnClickOutside = false,
-        ),
-    ) {
-        Scaffold(
-            modifier = Modifier
-                .fillMaxSize()
-                .imePadding(),
-            topBar = {
+    BackHandler(onBack = onDismiss)
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        topBar = {
                 TopAppBar(
                     navigationIcon = {
                         IconButton(onClick = onDismiss) {
@@ -883,7 +880,6 @@ fun RuleEditorSheet(
                 }
             }
         }
-    }
 }
 
 /**
@@ -907,7 +903,16 @@ private fun WizardBottomBar(
         tonalElevation = 2.dp,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        // The surface extends edge-to-edge behind the navigation bar (and behind the
+        // soft keyboard while animating) while the controls are inset above whichever
+        // is taller. Chaining navigationBarsPadding() before imePadding() consumes the
+        // navigation bar inset so the two do not double-pad when the keyboard is open.
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding(),
+        ) {
             if (validationErrors.isNotEmpty()) {
                 Surface(
                     color = MaterialTheme.colorScheme.errorContainer,

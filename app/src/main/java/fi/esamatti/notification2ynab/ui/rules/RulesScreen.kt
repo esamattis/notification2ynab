@@ -85,7 +85,6 @@ fun RulesScreen(
     viewModel: RulesViewModel,
     onShowSnackbar: (String) -> Unit,
     onNavigateToApps: () -> Unit,
-    onNavigateToSettings: () -> Unit,
     onOpenTestNotification: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -204,20 +203,6 @@ fun RulesScreen(
                 error
             },
             onDismiss = { showImportJsonDialog = false },
-        )
-    }
-
-    uiState.editorState?.let { editorState ->
-        RuleEditorSheet(
-            editorState = editorState,
-            monitoredApps = uiState.monitoredApps,
-            openAccounts = uiState.openAccounts,
-            hasYnabPlanConfigured = uiState.hasYnabPlanConfigured,
-            onUpdateDraft = viewModel::updateDraft,
-            onUpdateCustomSample = viewModel::updateCustomSample,
-            onSave = viewModel::saveRule,
-            onDismiss = viewModel::dismissEditor,
-            onNavigateToSettings = onNavigateToSettings,
         )
     }
 
