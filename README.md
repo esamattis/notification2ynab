@@ -9,7 +9,7 @@ Android app that listens to payment notifications from selected apps and inserts
 - **Selective app monitoring**: Toggle which installed apps to listen to (includes a preconfigured Google Wallet starter rule).
 - **Local notification history**: Records all notifications from monitored apps so you can use real past notifications as live test fixtures when writing rules.
 - **Regex & template rules**: Extract amounts and fields with named capture groups (`(?<amount>...)`) and build payee/memo strings using `{{variable}}` templates. Supports Expense and Inflow rules (negative expenses automatically become inflows).
-- **AI-assisted rule generation**: Select recorded notifications in **History** to copy a self-contained prompt for any AI chat, then import the generated rule JSON directly into the Rule Editor for review and live testing.
+- **AI-assisted regex generation**: Don't want to write regexes by hand? Select recorded notifications in **History** to copy a self-contained prompt for any AI chat (ChatGPT, Claude, Gemini, etc.), then paste the generated rule JSON into **Rules** → **New Rule** → **Import from AI JSON** to review and live-test it before saving.
 - **Direct YNAB import**: Creates uncleared, unapproved transactions in the background with automatic retries, duplicate suppression, optional notification dismissal, and encrypted on-device token storage.
 - **Automatic resume after reboots**: Android automatically restarts notification monitoring after you unlock your phone following a reboot, and queued imports resume once the network is available (disabling battery optimization for the app is recommended on phones with aggressive background restrictions).
 - **Test notifications**: Dry-run rules or send synthetic test notifications through the full pipeline.
@@ -19,19 +19,7 @@ Android app that listens to payment notifications from selected apps and inserts
 1. Open **Settings**, create a **Personal Access Token** at `https://app.ynab.com/settings/developer`, paste it in, and tap **Save & Test Connection** to select your plan and sync accounts.
 2. Grant **Notification Access** when prompted.
 3. Enable your banking/wallet apps in **Apps**.
-4. Configure and enable parsing rules in **Rules** (manually or using [AI-assisted rule generation](#ai-assisted-rule-generation), testing them live against recorded notifications).
-
-## AI-Assisted Rule Generation
-
-You can use any external AI chat (ChatGPT, Claude, Gemini, etc.) to write regex patterns and templates from real recorded notifications — no AI API key or in-app integration required:
-
-1. **Copy an AI prompt from History**: Open **History**, tap the checklist (**Select entries**) button next to the search bar, select one or more notifications (or tap **Select all**), and tap **Copy AI Prompt**. The copied prompt automatically includes:
-   - The selected notification samples (app, package name, title, message, and current status)
-   - Any existing rules for those apps (so the AI can avoid conflicts and suggest edits or reordering)
-   - Your synced open YNAB account names
-   - Notification2YNAB's regex, named capture group (`(?<amount>...)`), template (`{{variable}}`), and JSON format instructions
-2. **Generate rule JSON**: Paste the prompt into your preferred AI chat. The assistant outputs a minimal JSON object for each rule (each in its own code block if multiple rules are needed).
-3. **Import & test in Rules**: Open **Rules**, tap **New Rule** → **Import from AI JSON**, and tap **Paste from Clipboard** (or paste manually — surrounding ```` ```json ```` Markdown code fences are stripped automatically). The Rule Editor opens prefilled without saving so you can inspect the regex, verify the matched YNAB account, and live-test against recorded notifications before saving.
+4. Configure and enable parsing rules in **Rules** (manually or using AI-assisted regex generation, testing them live against recorded notifications).
 
 ## Build & Test
 
