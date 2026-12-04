@@ -572,6 +572,8 @@ fun RuleEditorSheet(
                             onUpdateDraft { it.copy(messageRegex = value.text) }
                         },
                         label = { Text("Message Regex (optional)") },
+                        // Message regexes are usually long; start the field four lines tall.
+                        minLines = 4,
                         placeholder = { Text("e.g. (?<amount>-?\\d+[.,]\\d{2})\\s*€ at (?<payee>.+)") },
                         textStyle = TextStyle(fontFamily = FontFamily.Monospace),
                         supportingText = {
