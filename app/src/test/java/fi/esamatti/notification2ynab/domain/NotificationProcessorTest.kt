@@ -1,0 +1,512 @@
+package fi.esamatti.notification2ynab.domain
+
+import fi.esamatti.notification2ynab.data.db.MonitoredAppEntity
+import fi.esamatti.notification2ynab.data.db.ParsingRuleEntity
+import fi.esamatti.notification2ynab.data.db.RecordedNotificationEntity
+import fi.esamatti.notification2ynab.data.model.AppSettings
+import fi.esamatti.notification2ynab.data.model.NotificationPayload
+import fi.esamatti.notification2ynab.data.model.NotificationStatus
+import fi.esamatti.notification2ynab.data.model.TransactionDirection
+import fi.esamatti.notification2ynab.data.settings.SettingsStore
+import fi.esamatti.notification2ynab.service.FeedbackNotifier
+import fi.esamatti.notification2ynab.worker.ImportScheduler
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import java.time.ZoneOffset
+
+class NotificationProcessorTest {
+
+    private lateinit var storage: FakeNotificationStorage
+    private lateinit var settingsStore: FakeSettingsStore
+    private lateinit var scheduler: FakeImportScheduler
+    private lateinit var notifier: FakeFeedbackNotifier
+    private lateinit var processor: NotificationProcessor
+
+    @Before
+    fun setUp() {
+        storage = FakeNotificationStorage()
+        settingsStore = FakeSettingsStore(
+            AppSettings(
+                ynabApiToken = "test-token",
+                ynabPlanId = "plan-1",
+                duplicateWindowSeconds = 120,
+                feedbackNotificationsEnabled = true,
+            ),
+        )
+        scheduler = FakeImportScheduler()
+        notifier = FakeFeedbackNotifier()
+        processor = NotificationProcessor(
+            storage = storage,
+            settingsStore = settingsStore,
+            importScheduler = scheduler,
+            feedbackNotifier = notifier,
+            zoneId = ZoneOffset.UTC,
+        )
+    }
+
+    @Test
+    fun ignoresUnmonitoredAndDisabledApps() = runTest {
+        val unmonitoredOutcome = processor.processIncomingNotification(
+            payload = samplePayload(packageName = "com.unknown.bank"),
+            notificationKey = "key-1",
+        )
+        assertEquals(ProcessOutcome.IgnoredApp, unmonitoredOutcome)
+        assertTrue(storage.notifications.isEmpty())
+        assertTrue(scheduler.scheduledIds.isEmpty())
+
+        storage.monitoredApps["com.disabled.bank"] = monitoredApp(
+            packageName = "com.disabled.bank",
+            enabled = false,
+        )
+        val disabledOutcome = processor.processIncomingNotification(
+            payload = samplePayload(packageName = "com.disabled.bank"),
+            notificationKey = "key-2",
+        )
+        assertEquals(ProcessOutcome.IgnoredApp, disabledOutcome)
+        assertTrue(storage.notifications.isEmpty())
+    }
+
+    @Test
+    fun filtersOngoingAndGroupSummaryNotifications() = runTest {
+        storage.monitoredApps[BANK_PACKAGE] = monitoredApp(
+            packageName = BANK_PACKAGE,
+            enabled = true,
+            ignoreOngoing = true,
+            ignoreGroupSummary = true,
+        )
+
+        val ongoingOutcome = processor.processIncomingNotification(
+            payload = samplePayload(isOngoing = true),
+            notificationKey = "key-ongoing",
+        )
+        assertEquals(ProcessOutcome.FilteredOut, ongoingOutcome)
+
+        val summaryOutcome = processor.processIncomingNotification(
+            payload = samplePayload(isGroupSummary = true),
+            notificationKey = "key-summary",
+        )
+        assertEquals(ProcessOutcome.FilteredOut, summaryOutcome)
+
+        assertTrue(storage.notifications.isEmpty())
+        assertTrue(scheduler.scheduledIds.isEmpty())
+    }
+
+    @Test
+    fun recordsUnmatchedNotificationWithoutScheduling() = runTest {
+        storage.monitoredApps[BANK_PACKAGE] = monitoredApp(packageName = BANK_PACKAGE)
+        storage.rules += sampleRule(
+            id = 1L,
+            messageRegex = """Paid (?<amount>[0-9.,]+) EUR at (?<merchant>.+)""",
+        )
+
+        val outcome = processor.processIncomingNotification(
+            payload = samplePayload(text = "Your monthly statement is ready"),
+            notificationKey = "key-unmatched",
+        )
+
+        assertTrue(outcome is ProcessOutcome.Unmatched)
+        val unmatched = outcome as ProcessOutcome.Unmatched
+        val saved = storage.getNotificationById(unmatched.notificationId)!!
+        assertEquals(NotificationStatus.UNMATCHED, saved.status)
+        assertNull(saved.matchedRuleId)
+        assertTrue(scheduler.scheduledIds.isEmpty())
+        assertTrue(notifier.failedCalls.isEmpty())
+    }
+
+    @Test
+    fun matchesRuleUpdatesPendingAndSchedulesImport() = runTest {
+        storage.monitoredApps[BANK_PACKAGE] = monitoredApp(packageName = BANK_PACKAGE)
+        storage.rules += sampleRule(
+            id = 10L,
+            name = "Card purchase",
+            messageRegex = """Paid (?<amount>[0-9.,]+) EUR at (?<merchant>.+)""",
+            payeeTemplate = "{{merchant}}",
+            memoTemplate = "{{app}} {{time}}",
+            ynabAccountId = "acc-checking",
+            ynabAccountName = "Checking",
+        )
+
+        val outcome = processor.processIncomingNotification(
+            payload = samplePayload(
+                text = "Paid 6,70 EUR at Coffee Roasters",
+                postTime = 1_700_000_000_000L,
+                receivedAt = 1_700_000_001_000L,
+            ),
+            notificationKey = "key-match",
+        )
+
+        assertTrue(outcome is ProcessOutcome.Scheduled)
+        val scheduled = outcome as ProcessOutcome.Scheduled
+        assertEquals(-6700L, scheduled.transaction.amountMilliunits)
+        assertEquals("Coffee Roasters", scheduled.transaction.payeeName)
+        assertEquals(listOf(scheduled.notificationId), scheduler.scheduledIds)
+
+        val saved = storage.getNotificationById(scheduled.notificationId)!!
+        assertEquals(NotificationStatus.PENDING, saved.status)
+        assertEquals(10L, saved.matchedRuleId)
+        assertEquals("Card purchase", saved.matchedRuleName)
+        assertEquals(-6700L, saved.parsedAmountMilliunits)
+        assertEquals("Coffee Roasters", saved.parsedPayee)
+        assertEquals("acc-checking", saved.ynabAccountId)
+        assertEquals("Checking", saved.ynabAccountName)
+        assertNull(saved.errorMessage)
+    }
+
+    @Test
+    fun suppressesRecentDuplicateAndNotifies() = runTest {
+        storage.monitoredApps[BANK_PACKAGE] = monitoredApp(packageName = BANK_PACKAGE)
+        storage.rules += sampleRule(
+            id = 10L,
+            messageRegex = """Paid (?<amount>[0-9.,]+) EUR at (?<merchant>.+)""",
+            payeeTemplate = "{{merchant}}",
+            ynabAccountId = "acc-checking",
+            ynabAccountName = "Checking",
+        )
+
+        val originalId = storage.insertNotification(
+            RecordedNotificationEntity(
+                packageName = BANK_PACKAGE,
+                appName = "My Bank",
+                title = "Card payment",
+                text = "Paid 6,70 EUR at Coffee Roasters",
+                bigText = null,
+                payloadJson = "{}",
+                notificationKey = "key-original",
+                postTime = 1_700_000_000_000L,
+                receivedAt = 1_700_000_000_000L,
+                status = NotificationStatus.IMPORTED,
+                matchedRuleId = 10L,
+                matchedRuleName = "Card purchase",
+                parsedAmountMilliunits = -6700L,
+                parsedPayee = "Coffee Roasters",
+                ynabAccountId = "acc-checking",
+                ynabAccountName = "Checking",
+                ynabTransactionId = "ynab-tx-99",
+                isTest = false,
+            ),
+        )
+
+        val outcome = processor.processIncomingNotification(
+            payload = samplePayload(
+                text = "Paid 6,70 EUR at coffee roasters",
+                postTime = 1_700_000_030_000L,
+                receivedAt = 1_700_000_030_000L,
+            ),
+            notificationKey = "key-dup",
+        )
+
+        assertTrue(outcome is ProcessOutcome.Duplicate)
+        val duplicate = outcome as ProcessOutcome.Duplicate
+        assertEquals(originalId, duplicate.duplicateOfId)
+        assertTrue(scheduler.scheduledIds.isEmpty())
+
+        val saved = storage.getNotificationById(duplicate.notificationId)!!
+        assertEquals(NotificationStatus.DUPLICATE, saved.status)
+        assertEquals(originalId, saved.duplicateOfId)
+        assertEquals(-6700L, saved.parsedAmountMilliunits)
+        assertEquals(1, notifier.duplicateCalls.size)
+        assertEquals("ynab-tx-99", notifier.duplicateCalls.single().originalTransactionId)
+    }
+
+    @Test
+    fun marksInvalidMatchAsFailedAndNotifies() = runTest {
+        storage.monitoredApps[BANK_PACKAGE] = monitoredApp(packageName = BANK_PACKAGE)
+        storage.rules += sampleRule(
+            id = 20L,
+            name = "Broken amount rule",
+            messageRegex = """Paid (?<amount>\S+) EUR at (?<merchant>.+)""",
+            payeeTemplate = "{{merchant}}",
+            ynabAccountId = "acc-checking",
+            ynabAccountName = "Checking",
+        )
+
+        val outcome = processor.processIncomingNotification(
+            payload = samplePayload(text = "Paid N/A EUR at Coffee Roasters"),
+            notificationKey = "key-invalid",
+        )
+
+        assertTrue(outcome is ProcessOutcome.InvalidMatch)
+        val invalid = outcome as ProcessOutcome.InvalidMatch
+        assertTrue(invalid.reason.contains("Could not parse amount"))
+        assertTrue(scheduler.scheduledIds.isEmpty())
+
+        val saved = storage.getNotificationById(invalid.notificationId)!!
+        assertEquals(NotificationStatus.FAILED, saved.status)
+        assertEquals(20L, saved.matchedRuleId)
+        assertEquals("Broken amount rule", saved.matchedRuleName)
+        assertEquals(invalid.reason, saved.errorMessage)
+        assertEquals(1, notifier.failedCalls.size)
+    }
+
+    @Test
+    fun syntheticTestNotificationBypassesMonitoredAppAndFilters() = runTest {
+        // Note: BANK_PACKAGE is intentionally NOT in storage.monitoredApps.
+        storage.rules += sampleRule(
+            id = 30L,
+            messageRegex = """Paid (?<amount>[0-9.,]+) EUR at (?<merchant>.+)""",
+            payeeTemplate = "{{merchant}}",
+            ynabAccountId = "acc-checking",
+            ynabAccountName = "Checking",
+        )
+
+        val outcome = processor.processIncomingNotification(
+            payload = samplePayload(
+                text = "Paid 12.50 EUR at Test Bakery",
+                isOngoing = true,
+                isGroupSummary = true,
+            ),
+            notificationKey = null,
+            isTest = true,
+        )
+
+        assertTrue(outcome is ProcessOutcome.Scheduled)
+        val scheduled = outcome as ProcessOutcome.Scheduled
+        val saved = storage.getNotificationById(scheduled.notificationId)!!
+        assertTrue(saved.isTest)
+        assertEquals(NotificationStatus.PENDING, saved.status)
+        assertEquals(-12500L, saved.parsedAmountMilliunits)
+        assertEquals(listOf(scheduled.notificationId), scheduler.scheduledIds)
+    }
+
+    @Test
+    fun reprocessNotificationMatchesNewlyAddedRuleAndSkipsDuplicateCheck() = runTest {
+        storage.monitoredApps[BANK_PACKAGE] = monitoredApp(packageName = BANK_PACKAGE)
+
+        val initialOutcome = processor.processIncomingNotification(
+            payload = samplePayload(
+                text = "Paid 15.00 EUR at Grocery Store",
+                receivedAt = 1_700_000_010_000L,
+            ),
+            notificationKey = "key-reprocess",
+        )
+        val notificationId = (initialOutcome as ProcessOutcome.Unmatched).notificationId
+
+        // Seed an identical recent imported transaction to verify manual reprocess skips duplicate check.
+        storage.insertNotification(
+            RecordedNotificationEntity(
+                packageName = BANK_PACKAGE,
+                appName = "My Bank",
+                title = "Card payment",
+                text = "Paid 15.00 EUR at Grocery Store",
+                bigText = null,
+                payloadJson = "{}",
+                notificationKey = "key-existing",
+                postTime = 1_700_000_000_000L,
+                receivedAt = 1_700_000_000_000L,
+                status = NotificationStatus.IMPORTED,
+                parsedAmountMilliunits = -15000L,
+                parsedPayee = "Grocery Store",
+                ynabAccountId = "acc-checking",
+                ynabTransactionId = "ynab-existing",
+                isTest = false,
+            ),
+        )
+
+        storage.rules += sampleRule(
+            id = 40L,
+            messageRegex = """Paid (?<amount>[0-9.,]+) EUR at (?<merchant>.+)""",
+            payeeTemplate = "{{merchant}}",
+            ynabAccountId = "acc-checking",
+            ynabAccountName = "Checking",
+        )
+
+        val reprocessOutcome = processor.reprocessNotification(notificationId)
+        assertTrue(reprocessOutcome is ProcessOutcome.Scheduled)
+        assertEquals(listOf(notificationId), scheduler.scheduledIds)
+
+        val updated = storage.getNotificationById(notificationId)!!
+        assertEquals(NotificationStatus.PENDING, updated.status)
+        assertEquals(40L, updated.matchedRuleId)
+        assertNull(updated.duplicateOfId)
+        assertNull(updated.errorMessage)
+    }
+
+    private fun monitoredApp(
+        packageName: String,
+        enabled: Boolean = true,
+        ignoreOngoing: Boolean = true,
+        ignoreGroupSummary: Boolean = true,
+    ) = MonitoredAppEntity(
+        packageName = packageName,
+        appName = "My Bank",
+        enabled = enabled,
+        ignoreOngoing = ignoreOngoing,
+        ignoreGroupSummary = ignoreGroupSummary,
+        updatedAt = 1_700_000_000_000L,
+    )
+
+    private fun sampleRule(
+        id: Long,
+        packageName: String = BANK_PACKAGE,
+        name: String = "Rule $id",
+        enabled: Boolean = true,
+        priority: Int = 0,
+        titleRegex: String? = null,
+        messageRegex: String? = null,
+        payeeTemplate: String = "{{merchant}}",
+        memoTemplate: String = "",
+        ynabAccountId: String? = "acc-1",
+        ynabAccountName: String? = "Checking",
+    ) = ParsingRuleEntity(
+        id = id,
+        packageName = packageName,
+        name = name,
+        enabled = enabled,
+        priority = priority,
+        titleRegex = titleRegex,
+        messageRegex = messageRegex,
+        ignoreCase = true,
+        direction = TransactionDirection.EXPENSE,
+        payeeTemplate = payeeTemplate,
+        memoTemplate = memoTemplate,
+        ynabAccountId = ynabAccountId,
+        ynabAccountName = ynabAccountName,
+        createdAt = 1_700_000_000_000L,
+        updatedAt = 1_700_000_000_000L,
+    )
+
+    private fun samplePayload(
+        packageName: String = BANK_PACKAGE,
+        title: String? = "Card payment",
+        text: String? = "Paid 6,70 EUR at Coffee Roasters",
+        isOngoing: Boolean = false,
+        isGroupSummary: Boolean = false,
+        postTime: Long = 1_700_000_000_000L,
+        receivedAt: Long = 1_700_000_000_000L,
+    ) = NotificationPayload(
+        packageName = packageName,
+        appName = "My Bank",
+        title = title,
+        text = text,
+        isOngoing = isOngoing,
+        isGroupSummary = isGroupSummary,
+        postTime = postTime,
+        receivedAt = receivedAt,
+    )
+
+    private class FakeNotificationStorage : NotificationStorage {
+        val monitoredApps = linkedMapOf<String, MonitoredAppEntity>()
+        val rules = mutableListOf<ParsingRuleEntity>()
+        val notifications = linkedMapOf<Long, RecordedNotificationEntity>()
+        private var nextId = 1L
+
+        override suspend fun getMonitoredApp(packageName: String): MonitoredAppEntity? =
+            monitoredApps[packageName]
+
+        override suspend fun getEnabledRulesForPackage(packageName: String): List<ParsingRuleEntity> =
+            rules.filter { it.packageName == packageName && it.enabled }
+                .sortedWith(compareBy({ it.priority }, { it.id }))
+
+        override suspend fun getNotificationById(id: Long): RecordedNotificationEntity? =
+            notifications[id]
+
+        override suspend fun insertNotification(entity: RecordedNotificationEntity): Long {
+            val id = nextId++
+            notifications[id] = entity.copy(id = id)
+            return id
+        }
+
+        override suspend fun updateNotification(entity: RecordedNotificationEntity) {
+            notifications[entity.id] = entity
+        }
+
+        override suspend fun findRecentDuplicate(
+            accountId: String,
+            amountMilliunits: Long,
+            payee: String,
+            sinceTimestamp: Long,
+            excludeId: Long,
+        ): RecordedNotificationEntity? =
+            notifications.values
+                .filter {
+                    !it.isTest &&
+                        it.status in setOf(
+                            NotificationStatus.IMPORTED,
+                            NotificationStatus.PENDING,
+                            NotificationStatus.RETRYING,
+                        ) &&
+                        it.ynabAccountId == accountId &&
+                        it.parsedAmountMilliunits == amountMilliunits &&
+                        it.parsedPayee.orEmpty().equals(payee, ignoreCase = true) &&
+                        it.receivedAt >= sinceTimestamp &&
+                        it.id != excludeId
+                }
+                .maxWithOrNull(compareBy({ it.receivedAt }, { it.id }))
+    }
+
+    private class FakeSettingsStore(initial: AppSettings) : SettingsStore {
+        private val state = MutableStateFlow(initial)
+        override val settings: StateFlow<AppSettings> = state
+        override fun update(transform: (AppSettings) -> AppSettings) {
+            state.value = transform(state.value)
+        }
+    }
+
+    private class FakeImportScheduler : ImportScheduler {
+        val scheduledIds = mutableListOf<Long>()
+        var retryAllCount = 0
+
+        override fun scheduleImport(notificationId: Long) {
+            scheduledIds += notificationId
+        }
+
+        override fun retryAllPending() {
+            retryAllCount++
+        }
+    }
+
+    private class FakeFeedbackNotifier : FeedbackNotifier {
+        data class FailedCall(val appName: String, val title: String?, val errorMessage: String)
+        data class DuplicateCall(
+            val payee: String,
+            val amountMilliunits: Long,
+            val originalTransactionId: String?,
+            val accountId: String?,
+            val planId: String?,
+        )
+
+        val failedCalls = mutableListOf<FailedCall>()
+        val duplicateCalls = mutableListOf<DuplicateCall>()
+
+        override fun notifyImported(
+            payee: String,
+            amountMilliunits: Long,
+            accountName: String?,
+            transactionId: String,
+            accountId: String?,
+            planId: String?,
+        ) = Unit
+
+        override fun notifyFailed(appName: String, title: String?, errorMessage: String) {
+            failedCalls += FailedCall(appName, title, errorMessage)
+        }
+
+        override fun notifyDuplicate(
+            payee: String,
+            amountMilliunits: Long,
+            originalTransactionId: String?,
+            accountId: String?,
+            planId: String?,
+        ) {
+            duplicateCalls += DuplicateCall(
+                payee = payee,
+                amountMilliunits = amountMilliunits,
+                originalTransactionId = originalTransactionId,
+                accountId = accountId,
+                planId = planId,
+            )
+        }
+
+        override fun sendTestFeedbackNotification(customUrlTemplate: String): Boolean = true
+    }
+
+    companion object {
+        private const val BANK_PACKAGE = "fi.example.bank"
+    }
+}
