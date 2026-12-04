@@ -77,6 +77,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import fi.esamatti.notification2ynab.BuildConfig
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -177,6 +178,8 @@ fun SettingsScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        AppBuildInfo()
+
         // --- YNAB Connection Section ---
         SettingsSectionCard(title = "YNAB Connection") {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -671,6 +674,37 @@ fun SettingsScreen(
                     Text("Cancel")
                 }
             },
+        )
+    }
+}
+
+/**
+ * Shows the app version, build time and the git commit the APK was built from, so the
+ * installed build can be identified (e.g. a local release build vs. a published one).
+ * A `-dirty` commit suffix means the build included uncommitted changes.
+ */
+@Composable
+private fun AppBuildInfo() {
+    val buildTime = remember {
+        runCatching {
+            Instant.parse(BuildConfig.BUILD_TIME)
+                .atZone(ZoneId.systemDefault())
+                .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+        }.getOrDefault(BuildConfig.BUILD_TIME)
+    }
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = "Notification2YNAB ${BuildConfig.VERSION_NAME}",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Text(
+            text = "Built $buildTime · ${BuildConfig.GIT_COMMIT}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }

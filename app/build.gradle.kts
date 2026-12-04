@@ -1,3 +1,6 @@
+import java.time.Instant
+import java.time.temporal.ChronoUnit
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -5,6 +8,21 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
 }
+
+/**
+ * Short commit hash the APK is built from, with a `-dirty` suffix when the working tree has
+ * uncommitted changes, or "unknown" outside a git checkout. Shown in Settings.
+ */
+val gitCommit: String = runCatching {
+    val rev = providers.exec { commandLine("git", "rev-parse", "--short", "HEAD") }
+        .standardOutput.asText.get().trim()
+    val dirty = providers.exec { commandLine("git", "status", "--porcelain") }
+        .standardOutput.asText.get().isNotBlank()
+    if (dirty) "$rev-dirty" else rev
+}.getOrDefault("unknown")
+
+/** UTC build time, truncated to minutes so it reads cleanly in Settings. */
+val buildTime: String = Instant.now().truncatedTo(ChronoUnit.MINUTES).toString()
 
 android {
     namespace = "fi.esamatti.notification2ynab"
@@ -18,6 +36,9 @@ android {
         versionName = "0.2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        buildConfigField("String", "GIT_COMMIT", "\"$gitCommit\"")
+        buildConfigField("String", "BUILD_TIME", "\"$buildTime\"")
     }
 
     /**
@@ -62,6 +83,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
