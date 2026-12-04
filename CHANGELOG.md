@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.5.0
+
+_2026-12-04_
+
+### Features
+
+- The import notification and History now show the category YNAB assigned to the transaction. History search also matches categories. Transactions imported before this update have no category.
+
 ## v0.4.0
 
 _2026-12-04_
