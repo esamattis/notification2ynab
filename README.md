@@ -41,6 +41,8 @@ You can use any external AI chat (ChatGPT, Claude, Gemini, etc.) to write regex 
 ```
 
 
+## Screenshots
+
 <img width="500" alt="image" src="https://github.com/user-attachments/assets/4334cb85-f165-4803-87cb-992c3c09f58c" />
 
 <img width="500" alt="image" src="https://github.com/user-attachments/assets/315d8d89-9f54-4b60-a062-3bf88d297952" />
