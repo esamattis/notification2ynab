@@ -25,6 +25,14 @@ class YnabNotificationListenerService : NotificationListenerService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var dismissCollectorJob: Job? = null
 
+    /**
+     * Keys of notifications removed since they were last posted, oldest first. A later post with
+     * such a key is a new notification, not an in-place update, so unchanged-update suppression is
+     * skipped for it. Touched only from listener callbacks on the main thread; capped at
+     * [MAX_REMOVED_KEYS] so keys that are never reposted cannot grow it without bound.
+     */
+    private val removedKeys = LinkedHashSet<String>()
+
     override fun onListenerConnected() {
         super.onListenerConnected()
         NotificationDismissBus.setConnected(true)
@@ -83,13 +91,25 @@ class YnabNotificationListenerService : NotificationListenerService() {
             tag = sbn.tag,
         )
         val notificationKey = sbn.key
+        val wasRemoved = removedKeys.remove(notificationKey)
 
         serviceScope.launch {
             val container = (applicationContext as Notification2YnabApp).container
             container.notificationProcessor.processIncomingNotification(
                 payload = payload,
                 notificationKey = notificationKey,
+                suppressUnchangedUpdate = !wasRemoved,
             )
+        }
+    }
+
+    override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+        val key = sbn?.key ?: return
+        if (sbn.packageName == applicationContext.packageName) return
+        removedKeys.remove(key)
+        removedKeys.add(key)
+        if (removedKeys.size > MAX_REMOVED_KEYS) {
+            removedKeys.remove(removedKeys.first())
         }
     }
 
@@ -102,4 +122,8 @@ class YnabNotificationListenerService : NotificationListenerService() {
         } catch (_: Exception) {
             packageName
         }
+
+    private companion object {
+        const val MAX_REMOVED_KEYS = 500
+    }
 }

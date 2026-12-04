@@ -182,7 +182,9 @@ class NotificationProcessor(
      * When [isTest] is `false` and [notificationKey] matches the latest recorded non-test
      * notification with identical `(packageName, title, text, bigText)`, the callback is treated
      * as an Android in-place notification refresh and silently dropped as
-     * [ProcessOutcome.FilteredOut].
+     * [ProcessOutcome.FilteredOut]. Callers pass [suppressUnchangedUpdate] = `false` when the key
+     * was removed since its last post, because a reused key then carries a new notification (for
+     * example a second identical payment) rather than a refresh.
      *
      * When [ignoreDuplicates] is `true` and `settings.duplicateWindowSeconds > 0`, a matched
      * transaction whose `(accountId, amountMilliunits, payee)` already exists in the window is
@@ -193,6 +195,7 @@ class NotificationProcessor(
         notificationKey: String?,
         isTest: Boolean = false,
         ignoreDuplicates: Boolean = true,
+        suppressUnchangedUpdate: Boolean = true,
     ): ProcessOutcome = processingMutex.withLock {
         if (!isTest) {
             val monitoredApp = storage.getMonitoredApp(payload.packageName)
@@ -205,7 +208,7 @@ class NotificationProcessor(
             if (monitoredApp.ignoreGroupSummary && payload.isGroupSummary) {
                 return@withLock ProcessOutcome.FilteredOut
             }
-            if (!notificationKey.isNullOrBlank()) {
+            if (suppressUnchangedUpdate && !notificationKey.isNullOrBlank()) {
                 val latestForKey = storage.findLatestByNotificationKey(notificationKey)
                 if (latestForKey != null && latestForKey.hasSameContentAs(payload)) {
                     return@withLock ProcessOutcome.FilteredOut

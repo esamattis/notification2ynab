@@ -351,6 +351,23 @@ class NotificationProcessorTest {
     }
 
     @Test
+    fun recordsRepostOfRemovedKeyWithUnchangedContent() = runTest {
+        storage.monitoredApps[BANK_PACKAGE] = monitoredApp(packageName = BANK_PACKAGE)
+        val key = "0|$BANK_PACKAGE|42|null|10001"
+        val payload = samplePayload(title = "Card payment", text = "Paid 2,35 EUR at K-Market")
+
+        processor.processIncomingNotification(payload = payload, notificationKey = key)
+        val repostOutcome = processor.processIncomingNotification(
+            payload = payload,
+            notificationKey = key,
+            suppressUnchangedUpdate = false,
+        )
+
+        assertTrue(repostOutcome != ProcessOutcome.FilteredOut)
+        assertEquals(2, storage.notifications.size)
+    }
+
+    @Test
     fun reprocessNotificationDoesNotRequeueImportedRow() = runTest {
         val id = storage.insertNotification(
             RecordedNotificationEntity(
