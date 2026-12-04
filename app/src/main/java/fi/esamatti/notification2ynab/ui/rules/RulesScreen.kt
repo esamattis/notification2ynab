@@ -19,11 +19,12 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -31,6 +32,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -48,6 +51,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -57,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import fi.esamatti.notification2ynab.data.db.ParsingRuleEntity
 import fi.esamatti.notification2ynab.data.model.TransactionDirection
+import fi.esamatti.notification2ynab.domain.NotificationRegex
 
 /**
  * Rules tab displaying parsing rules grouped by monitored app, with priority reordering,
@@ -130,6 +135,7 @@ fun RulesScreen(
                             RuleCard(
                                 rule = rule,
                                 rank = index + 1,
+                                showRank = group.rules.size > 1,
                                 canMoveUp = index > 0,
                                 canMoveDown = index < group.rules.lastIndex,
                                 onMoveUp = { viewModel.moveRuleUp(rule) },
@@ -309,10 +315,20 @@ private fun AppRuleGroupHeader(
     }
 }
 
+/**
+ * Card for a single parsing rule.
+ *
+ * Shows what the rule produces (direction, target YNAB account, payee/memo templates) and a
+ * one-line summary of which notification fields it matches and which named groups it captures,
+ * rather than the raw regex, which is only readable in the editor. Tapping the card opens the
+ * editor; reordering and deletion live in an overflow menu. Disabled rules are faded, except for
+ * the enable switch. [rank] is only shown when [showRank] is set (i.e. the app has several rules).
+ */
 @Composable
 private fun RuleCard(
     rule: ParsingRuleEntity,
     rank: Int,
+    showRank: Boolean,
     canMoveUp: Boolean,
     canMoveDown: Boolean,
     onMoveUp: () -> Unit,
@@ -321,6 +337,7 @@ private fun RuleCard(
     onDelete: () -> Unit,
     onToggleEnabled: (Boolean) -> Unit,
 ) {
+    val contentAlpha = if (rule.enabled) 1f else 0.6f
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -336,39 +353,35 @@ private fun RuleCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            // Name + rank + enable switch
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().padding(end = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f).alpha(contentAlpha),
+                    verticalAlignment = Alignment.Bottom,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        shape = RoundedCornerShape(8.dp),
-                    ) {
-                        Text(
-                            text = "#$rank",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                        )
-                    }
                     Text(
                         text = rule.name,
-                        style = MaterialTheme.typography.titleSmall,
+                        style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
+                    if (showRank) {
+                        Text(
+                            text = ordinal(rank),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = 2.dp),
+                        )
+                    }
                 }
                 Spacer(modifier = Modifier.width(8.dp))
                 Switch(
@@ -377,158 +390,214 @@ private fun RuleCard(
                 )
             }
 
-            // Direction + YNAB account + flag color row
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Column(
+                modifier = Modifier.alpha(contentAlpha).padding(end = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                DirectionBadge(direction = rule.direction)
+                DirectionAndAccountRow(rule)
 
-                if (!rule.ynabAccountName.isNullOrBlank()) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        rule.ynabFlagColor?.let { flagColor ->
-                            Box(
-                                modifier = Modifier
-                                    .size(10.dp)
-                                    .clip(CircleShape)
-                                    .background(flagColor.displayColor()),
-                            )
+                val templates = listOf(
+                    "Payee" to rule.payeeTemplate,
+                    "Memo" to rule.memoTemplate,
+                ).filter { (_, value) -> value.isNotBlank() }
+                if (templates.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        templates.forEach { (label, value) ->
+                            TemplateLine(label = label, value = value)
                         }
-                        Text(
-                            text = rule.ynabAccountName,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                } else {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Warning,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Text(
-                            text = "No YNAB account",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
                     }
                 }
             }
 
-            // Regex summary
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                if (!rule.titleRegex.isNullOrBlank()) {
-                    Text(
-                        text = "Title: ${rule.titleRegex}",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (!rule.messageRegex.isNullOrBlank()) {
-                    Text(
-                        text = "Msg: ${rule.messageRegex}",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-
-            // Actions row
+            // Match summary + overflow menu
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = onMoveUp,
-                        enabled = canMoveUp,
-                        modifier = Modifier.size(36.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.ArrowUpward,
-                            contentDescription = "Move rule up",
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                    IconButton(
-                        onClick = onMoveDown,
-                        enabled = canMoveDown,
-                        modifier = Modifier.size(36.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.ArrowDownward,
-                            contentDescription = "Move rule down",
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = onEdit,
-                        modifier = Modifier.size(36.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Edit,
-                            contentDescription = "Edit rule",
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                    IconButton(
-                        onClick = onDelete,
-                        modifier = Modifier.size(36.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Delete,
-                            contentDescription = "Delete rule",
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
+                Text(
+                    text = matchSummary(rule),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).alpha(contentAlpha),
+                )
+                RuleOverflowMenu(
+                    canMoveUp = canMoveUp,
+                    canMoveDown = canMoveDown,
+                    onMoveUp = onMoveUp,
+                    onMoveDown = onMoveDown,
+                    onDelete = onDelete,
+                )
             }
         }
     }
 }
 
+/**
+ * "Expense → ● Account" line. Shows a warning instead of the account when the rule has no YNAB
+ * account selected, since such a rule cannot create transactions.
+ */
 @Composable
-private fun DirectionBadge(direction: TransactionDirection) {
-    val isExpense = direction == TransactionDirection.EXPENSE
-    Surface(
-        color = if (isExpense) {
-            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f)
-        } else {
-            MaterialTheme.colorScheme.tertiaryContainer
-        },
-        contentColor = if (isExpense) {
-            MaterialTheme.colorScheme.onErrorContainer
-        } else {
-            MaterialTheme.colorScheme.onTertiaryContainer
-        },
-        shape = RoundedCornerShape(10.dp),
+private fun DirectionAndAccountRow(rule: ParsingRuleEntity) {
+    val isExpense = rule.direction == TransactionDirection.EXPENSE
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text(
             text = if (isExpense) "Expense" else "Inflow",
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            style = MaterialTheme.typography.labelLarge,
+            color = if (isExpense) {
+                MaterialTheme.colorScheme.error
+            } else {
+                MaterialTheme.colorScheme.tertiary
+            },
+        )
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(14.dp),
+        )
+        if (!rule.ynabAccountName.isNullOrBlank()) {
+            rule.ynabFlagColor?.let { flagColor ->
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(flagColor.displayColor()),
+                )
+            }
+            Text(
+                text = rule.ynabAccountName,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        } else {
+            Icon(
+                imageVector = Icons.Default.Warning,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(14.dp),
+            )
+            Text(
+                text = "No YNAB account",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+    }
+}
+
+/** A "Label  value" line for a payee/memo template; the value is monospace so `{{vars}}` stand out. */
+@Composable
+private fun TemplateLine(label: String, value: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.width(52.dp),
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            fontFamily = FontFamily.Monospace,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
+}
+
+/** Overflow (⋮) menu holding the rule's reorder and delete actions. */
+@Composable
+private fun RuleOverflowMenu(
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { expanded = true }) {
+            Icon(
+                imageVector = Icons.Default.MoreVert,
+                contentDescription = "Rule actions",
+            )
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+        ) {
+            DropdownMenuItem(
+                text = { Text("Move up") },
+                leadingIcon = { Icon(Icons.Default.ArrowUpward, contentDescription = null) },
+                enabled = canMoveUp,
+                onClick = {
+                    expanded = false
+                    onMoveUp()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Move down") },
+                leadingIcon = { Icon(Icons.Default.ArrowDownward, contentDescription = null) },
+                enabled = canMoveDown,
+                onClick = {
+                    expanded = false
+                    onMoveDown()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
+                leadingIcon = {
+                    Icon(
+                        Icons.Default.Delete,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                    )
+                },
+                onClick = {
+                    expanded = false
+                    onDelete()
+                },
+            )
+        }
+    }
+}
+
+/**
+ * One-line summary of what a rule matches, e.g. "Message · captures amount, payee".
+ * Lists the notification fields with a non-blank regex and the distinct named capture groups
+ * across both regexes, in order of appearance.
+ */
+private fun matchSummary(rule: ParsingRuleEntity): String {
+    val regexes = listOfNotNull(
+        rule.titleRegex?.takeIf { it.isNotBlank() }?.let { "Title" to it },
+        rule.messageRegex?.takeIf { it.isNotBlank() }?.let { "Message" to it },
+    )
+    if (regexes.isEmpty()) return "No regex"
+    val fields = regexes.joinToString(" + ") { it.first }
+    val groups = regexes
+        .flatMap { NotificationRegex.extractNamedGroupNames(it.second) }
+        .distinct()
+    val captures = if (groups.isEmpty()) "no captures" else "captures ${groups.joinToString(", ")}"
+    return "$fields · $captures"
+}
+
+/** English ordinal for a 1-based rank: 1st, 2nd, 3rd, 4th, …, 11th, 12th, 13th, 21st, … */
+private fun ordinal(n: Int): String {
+    val suffix = if (n % 100 in 11..13) {
+        "th"
+    } else {
+        when (n % 10) {
+            1 -> "st"
+            2 -> "nd"
+            3 -> "rd"
+            else -> "th"
+        }
+    }
+    return "$n$suffix"
 }
