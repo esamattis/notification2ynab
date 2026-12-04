@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.3.0
+
+_2026-12-04_
+
+### Features
+
+- The Rule Editor is now a step-by-step wizard you can jump around in. It has buttons that insert Amount and Payee capture groups, a short guide to naming capture groups, and tables listing the template variables available in Live Test and recorded notifications. New rules start with the memo template `[{{time}}] {{title}}`.
+- Select notifications in History and copy a ready-made prompt for an AI chat to write a rule for them. You can then import the JSON rule it returns from the New Rule menu in Rules.
+- Settings shows the app version, build time and commit.
+
+### Fixes
+
+- The Rule Editor's bottom bar no longer hides behind the navigation bar or the keyboard.
+- The History search field no longer wraps its placeholder onto several lines.
+
 ## v0.2.0
 
 _2026-12-04_
