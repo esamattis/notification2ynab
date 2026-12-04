@@ -500,6 +500,13 @@ fun RuleEditorSheet(
                                 style = MaterialTheme.typography.labelLarge,
                             )
                     Text(
+                        text = "Any named group (?<name>...) becomes a {{name}} template variable. " +
+                            "Names use letters and digits only, starting with a letter (no underscores). " +
+                            "Avoid app, title, message and time, which would override the built-ins.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
                         text = "Tap to insert a capture group into ${if (activeRegexField == RegexTargetField.TITLE) "Title" else "Message"} regex:",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
