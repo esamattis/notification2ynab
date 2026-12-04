@@ -303,6 +303,22 @@ class RulesViewModel(
         )
     }
 
+    /**
+     * Opens the Rule Editor for a new rule pre-filled with a copy of [rule]. The copy is not
+     * persisted until saved; it gets a fresh id, creation time and end-of-list priority on save.
+     */
+    fun openDuplicateRule(rule: ParsingRuleEntity) {
+        editorLocalState.value = EditorLocalState(
+            draft = RuleDraft.fromEntity(rule).copy(
+                id = 0L,
+                name = "${rule.name} (copy)",
+                priority = 0,
+                createdAt = 0L,
+            ),
+            isEditing = false,
+        )
+    }
+
     /** Closes the Rule Editor without saving unsaved changes. */
     fun dismissEditor() {
         editorLocalState.value = null

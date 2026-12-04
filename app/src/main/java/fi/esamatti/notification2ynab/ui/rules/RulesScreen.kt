@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Tune
@@ -141,6 +142,7 @@ fun RulesScreen(
                                 onMoveUp = { viewModel.moveRuleUp(rule) },
                                 onMoveDown = { viewModel.moveRuleDown(rule) },
                                 onEdit = { viewModel.openEditRule(rule) },
+                                onDuplicate = { viewModel.openDuplicateRule(rule) },
                                 onDelete = { ruleToDelete = rule },
                                 onToggleEnabled = { enabled ->
                                     viewModel.toggleRuleEnabled(rule, enabled)
@@ -334,6 +336,7 @@ private fun RuleCard(
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
     onEdit: () -> Unit,
+    onDuplicate: () -> Unit,
     onDelete: () -> Unit,
     onToggleEnabled: (Boolean) -> Unit,
 ) {
@@ -427,6 +430,7 @@ private fun RuleCard(
                     canMoveDown = canMoveDown,
                     onMoveUp = onMoveUp,
                     onMoveDown = onMoveDown,
+                    onDuplicate = onDuplicate,
                     onDelete = onDelete,
                 )
             }
@@ -511,13 +515,14 @@ private fun TemplateLine(label: String, value: String) {
     }
 }
 
-/** Overflow (⋮) menu holding the rule's reorder and delete actions. */
+/** Overflow (⋮) menu holding the rule's reorder, duplicate and delete actions. */
 @Composable
 private fun RuleOverflowMenu(
     canMoveUp: Boolean,
     canMoveDown: Boolean,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
+    onDuplicate: () -> Unit,
     onDelete: () -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -548,6 +553,14 @@ private fun RuleOverflowMenu(
                 onClick = {
                     expanded = false
                     onMoveDown()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Duplicate") },
+                leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
+                onClick = {
+                    expanded = false
+                    onDuplicate()
                 },
             )
             DropdownMenuItem(
