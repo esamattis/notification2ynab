@@ -10,6 +10,8 @@ import fi.esamatti.notification2ynab.data.repository.AppRepository
 import fi.esamatti.notification2ynab.data.settings.SettingsStore
 import fi.esamatti.notification2ynab.service.FeedbackNotifier
 import fi.esamatti.notification2ynab.worker.ImportScheduler
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.ZoneId
 
 /**
@@ -25,6 +27,12 @@ interface NotificationStorage {
 
     /** Loads a previously recorded notification by primary key [id], or `null` if missing. */
     suspend fun getNotificationById(id: Long): RecordedNotificationEntity?
+
+    /**
+     * Finds the newest non-test recorded notification matching Android [notificationKey], or
+     * `null` if none has been recorded yet.
+     */
+    suspend fun findLatestByNotificationKey(notificationKey: String): RecordedNotificationEntity?
 
     /** Inserts a newly recorded notification and returns its generated row ID. */
     suspend fun insertNotification(entity: RecordedNotificationEntity): Long
@@ -61,6 +69,9 @@ class RepositoryNotificationStorage(
     override suspend fun getNotificationById(id: Long): RecordedNotificationEntity? =
         repository.getNotificationById(id)
 
+    override suspend fun findLatestByNotificationKey(notificationKey: String): RecordedNotificationEntity? =
+        repository.findLatestNotificationByKey(notificationKey)
+
     override suspend fun insertNotification(entity: RecordedNotificationEntity): Long =
         repository.insertNotification(entity)
 
@@ -91,7 +102,10 @@ sealed interface ProcessOutcome {
     /** Notification originated from an app that is not monitored or is currently disabled. */
     data object IgnoredApp : ProcessOutcome
 
-    /** Notification was dropped by the monitored app's ongoing or group-summary filter. */
+    /**
+     * Notification was dropped by the monitored app's ongoing/group-summary filter or because it
+     * was an unchanged in-place update of an already-recorded notification key.
+     */
     data object FilteredOut : ProcessOutcome
 
     /** Notification was recorded locally but did not match any enabled parsing rule. */
@@ -131,6 +145,8 @@ class NotificationProcessor(
     private val feedbackNotifier: FeedbackNotifier,
     private val zoneId: ZoneId = ZoneId.systemDefault(),
 ) {
+    private val processingMutex = Mutex()
+
     /** Convenience constructor wiring [AppRepository] via [RepositoryNotificationStorage]. */
     constructor(
         repository: AppRepository,
@@ -150,8 +166,17 @@ class NotificationProcessor(
      * Filters, records, evaluates parsing rules for, deduplicates, and enqueues an incoming
      * [payload] for YNAB import.
      *
-     * When [isTest] is `true`, monitored-app enablement and ongoing/group-summary filters are
-     * bypassed so users can exercise rules with synthetic test notifications.
+     * Calls are serialized via [processingMutex] so rapid back-to-back `onNotificationPosted`
+     * callbacks cannot race past the in-place update or duplicate checks.
+     *
+     * When [isTest] is `true`, monitored-app enablement, ongoing/group-summary filters, and
+     * unchanged in-place update suppression are bypassed so users can exercise rules with
+     * synthetic test notifications.
+     *
+     * When [isTest] is `false` and [notificationKey] matches the latest recorded non-test
+     * notification with identical `(packageName, title, text, bigText)`, the callback is treated
+     * as an Android in-place notification refresh and silently dropped as
+     * [ProcessOutcome.FilteredOut].
      *
      * When [ignoreDuplicates] is `true` and `settings.duplicateWindowSeconds > 0`, a matched
      * transaction whose `(accountId, amountMilliunits, payee)` already exists in the window is
@@ -162,17 +187,23 @@ class NotificationProcessor(
         notificationKey: String?,
         isTest: Boolean = false,
         ignoreDuplicates: Boolean = true,
-    ): ProcessOutcome {
+    ): ProcessOutcome = processingMutex.withLock {
         if (!isTest) {
             val monitoredApp = storage.getMonitoredApp(payload.packageName)
             if (monitoredApp == null || !monitoredApp.enabled) {
-                return ProcessOutcome.IgnoredApp
+                return@withLock ProcessOutcome.IgnoredApp
             }
             if (monitoredApp.ignoreOngoing && payload.isOngoing) {
-                return ProcessOutcome.FilteredOut
+                return@withLock ProcessOutcome.FilteredOut
             }
             if (monitoredApp.ignoreGroupSummary && payload.isGroupSummary) {
-                return ProcessOutcome.FilteredOut
+                return@withLock ProcessOutcome.FilteredOut
+            }
+            if (!notificationKey.isNullOrBlank()) {
+                val latestForKey = storage.findLatestByNotificationKey(notificationKey)
+                if (latestForKey != null && latestForKey.hasSameContentAs(payload)) {
+                    return@withLock ProcessOutcome.FilteredOut
+                }
             }
         }
 
@@ -195,7 +226,7 @@ class NotificationProcessor(
         val rules = storage.getEnabledRulesForPackage(payload.packageName)
         val evaluationInput = payload.toRuleEvaluationInput(zoneId = zoneId)
 
-        return evaluateAndUpdate(
+        evaluateAndUpdate(
             recorded = recorded,
             evaluationInput = evaluationInput,
             rules = rules,
@@ -203,6 +234,12 @@ class NotificationProcessor(
             persistUnmatchedReset = false,
         )
     }
+
+    private fun RecordedNotificationEntity.hasSameContentAs(payload: NotificationPayload): Boolean =
+        packageName == payload.packageName &&
+            title == payload.title &&
+            text == payload.text &&
+            bigText == payload.bigText
 
     /**
      * Re-evaluates enabled parsing rules against a previously recorded notification and, if

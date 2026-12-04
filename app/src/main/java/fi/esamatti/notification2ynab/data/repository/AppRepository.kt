@@ -169,6 +169,10 @@ class AppRepository(
     suspend fun getNotificationById(id: Long): RecordedNotificationEntity? =
         recordedNotificationDao.getById(id)
 
+    /** Returns the newest non-test notification recorded for Android [notificationKey], if any. */
+    suspend fun findLatestNotificationByKey(notificationKey: String): RecordedNotificationEntity? =
+        recordedNotificationDao.findLatestByNotificationKey(notificationKey)
+
     suspend fun getPendingOrRetryingNotifications(): List<RecordedNotificationEntity> =
         recordedNotificationDao.getPendingOrRetrying()
 

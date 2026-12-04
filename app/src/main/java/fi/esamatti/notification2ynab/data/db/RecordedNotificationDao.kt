@@ -66,6 +66,21 @@ interface RecordedNotificationDao {
     @Query("SELECT * FROM recorded_notifications WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): RecordedNotificationEntity?
 
+    /**
+     * Finds the newest non-test recorded notification with the given Android [notificationKey],
+     * used to detect and silently ignore in-place notification updates with unchanged content.
+     */
+    @Query(
+        """
+        SELECT * FROM recorded_notifications
+        WHERE isTest = 0
+          AND notificationKey = :notificationKey
+        ORDER BY receivedAt DESC, id DESC
+        LIMIT 1
+        """
+    )
+    suspend fun findLatestByNotificationKey(notificationKey: String): RecordedNotificationEntity?
+
     @Query(
         """
         SELECT * FROM recorded_notifications

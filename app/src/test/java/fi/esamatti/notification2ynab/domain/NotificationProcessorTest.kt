@@ -215,6 +215,82 @@ class NotificationProcessorTest {
     }
 
     @Test
+    fun silentlyIgnoresUnchangedInPlaceNotificationUpdate() = runTest {
+        storage.monitoredApps[BANK_PACKAGE] = monitoredApp(packageName = BANK_PACKAGE)
+        storage.rules += sampleRule(
+            id = 10L,
+            messageRegex = """Paid (?<amount>[0-9.,]+) EUR at (?<merchant>.+)""",
+            payeeTemplate = "{{merchant}}",
+            ynabAccountId = "acc-checking",
+            ynabAccountName = "Checking",
+        )
+
+        val firstOutcome = processor.processIncomingNotification(
+            payload = samplePayload(
+                title = "Card payment",
+                text = "Paid 2,35 EUR at K-Market",
+                postTime = 1_700_000_000_000L,
+                receivedAt = 1_700_000_000_000L,
+            ),
+            notificationKey = "0|$BANK_PACKAGE|42|null|10001",
+        )
+        assertTrue(firstOutcome is ProcessOutcome.Scheduled)
+
+        val updateOutcome = processor.processIncomingNotification(
+            payload = samplePayload(
+                title = "Card payment",
+                text = "Paid 2,35 EUR at K-Market",
+                postTime = 1_700_000_005_000L,
+                receivedAt = 1_700_000_005_000L,
+            ),
+            notificationKey = "0|$BANK_PACKAGE|42|null|10001",
+        )
+
+        assertEquals(ProcessOutcome.FilteredOut, updateOutcome)
+        assertEquals(1, storage.notifications.size)
+        assertEquals(1, scheduler.scheduledIds.size)
+        assertTrue(notifier.duplicateCalls.isEmpty())
+    }
+
+    @Test
+    fun processesInPlaceNotificationUpdateWhenContentChanges() = runTest {
+        storage.monitoredApps[BANK_PACKAGE] = monitoredApp(packageName = BANK_PACKAGE)
+        storage.rules += sampleRule(
+            id = 10L,
+            messageRegex = """Paid (?<amount>[0-9.,]+) EUR at (?<merchant>.+)""",
+            payeeTemplate = "{{merchant}}",
+            ynabAccountId = "acc-checking",
+            ynabAccountName = "Checking",
+        )
+
+        val firstOutcome = processor.processIncomingNotification(
+            payload = samplePayload(
+                title = "Card payment",
+                text = "Paid 2,35 EUR at K-Market",
+                postTime = 1_700_000_000_000L,
+                receivedAt = 1_700_000_000_000L,
+            ),
+            notificationKey = "0|$BANK_PACKAGE|1|null|10001",
+        )
+        assertTrue(firstOutcome is ProcessOutcome.Scheduled)
+
+        val changedOutcome = processor.processIncomingNotification(
+            payload = samplePayload(
+                title = "Card payment",
+                text = "Paid 4,50 EUR at K-Market",
+                postTime = 1_700_000_010_000L,
+                receivedAt = 1_700_000_010_000L,
+            ),
+            notificationKey = "0|$BANK_PACKAGE|1|null|10001",
+        )
+
+        assertTrue(changedOutcome is ProcessOutcome.Scheduled)
+        assertEquals(2, storage.notifications.size)
+        assertEquals(2, scheduler.scheduledIds.size)
+        assertTrue(notifier.duplicateCalls.isEmpty())
+    }
+
+    @Test
     fun marksInvalidMatchAsFailedAndNotifies() = runTest {
         storage.monitoredApps[BANK_PACKAGE] = monitoredApp(packageName = BANK_PACKAGE)
         storage.rules += sampleRule(
@@ -405,6 +481,11 @@ class NotificationProcessorTest {
 
         override suspend fun getNotificationById(id: Long): RecordedNotificationEntity? =
             notifications[id]
+
+        override suspend fun findLatestByNotificationKey(notificationKey: String): RecordedNotificationEntity? =
+            notifications.values
+                .filter { !it.isTest && it.notificationKey == notificationKey }
+                .maxWithOrNull(compareBy({ it.receivedAt }, { it.id }))
 
         override suspend fun insertNotification(entity: RecordedNotificationEntity): Long {
             val id = nextId++
