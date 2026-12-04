@@ -20,9 +20,28 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    /**
+     * Release signing comes from the environment so the keystore and its passwords never
+     * live in the repository. CI sets these from GitHub secrets. Without them the release
+     * build falls back to the debug key, which keeps local and PR release builds installable
+     * but must never be published: CI refuses to release a tag without the real key.
+     */
+    val releaseKeystore = System.getenv("ANDROID_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                storeFile = file(releaseKeystore)
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS")
+                keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -42,6 +61,11 @@ android {
     buildFeatures {
         compose = true
     }
+}
+
+/** Puts the version in APK file names, e.g. notification2ynab-1.2.3-release.apk. */
+base {
+    archivesName.set("notification2ynab-${android.defaultConfig.versionName}")
 }
 
 ksp {
