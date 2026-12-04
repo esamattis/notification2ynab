@@ -30,9 +30,10 @@ def fail(message: str) -> NoReturn:
     sys.exit(1)
 
 
-def git(*args: str) -> str:
-    """Run git and return trimmed stdout, raising on a non-zero exit."""
-    return subprocess.run(["git", *args], check=True, text=True, stdout=subprocess.PIPE).stdout.strip()
+def git(*args: str, strip: bool = True) -> str:
+    """Run git and return stdout, trimmed unless strip is False, raising on a non-zero exit."""
+    out = subprocess.run(["git", *args], check=True, text=True, stdout=subprocess.PIPE).stdout
+    return out.strip() if strip else out
 
 
 def try_git(*args: str) -> str | None:
@@ -51,7 +52,8 @@ def require_clean_working_tree() -> None:
     """
     dirty = [
         line[3:]
-        for line in git("status", "--porcelain").splitlines()
+        # Unstripped: porcelain lines start with a status column that may be a space.
+        for line in git("status", "--porcelain", strip=False).splitlines()
         if line.strip() and line[3:] != str(CHANGELOG_PATH)
     ]
     if dirty:
