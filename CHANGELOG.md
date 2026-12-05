@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.6.0
+
+_2026-12-05_
+
+### Features
+
+- Tapping an import notification opens its entry in History. The notification also has "Delete from YNAB" (asks for confirmation) and "Open in web" actions, and the History detail sheet has a matching Delete from YNAB button. Deleted transactions show a new Deleted status.
+- Settings has Success, Failure and Duplicate buttons under Notification sounds that open Android's settings for each notification type, so you can give them different sounds.
+
 ## v0.5.0
 
 _2026-12-04_
