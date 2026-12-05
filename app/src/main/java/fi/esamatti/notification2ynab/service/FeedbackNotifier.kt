@@ -2,8 +2,6 @@ package fi.esamatti.notification2ynab.service
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -93,7 +91,7 @@ interface FeedbackNotifier {
 /**
  * Android [NotificationManagerCompat] implementation of [FeedbackNotifier].
  *
- * Registers three notification channels (`import_success`, `import_failure`, `import_duplicate`)
+ * Registers the [FeedbackNotificationChannels] (`import_success`, `import_failure`, `import_duplicate`)
  * and silently no-ops when feedback notifications are disabled in [SettingsStore] or when
  * Android 13+ `POST_NOTIFICATIONS` permission is not granted.
  */
@@ -285,33 +283,7 @@ class AndroidFeedbackNotifier(
     }
 
     private fun ensureChannelsCreated() {
-        val manager = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-            ?: return
-
-        val channels = listOf(
-            NotificationChannel(
-                CHANNEL_IMPORT_SUCCESS,
-                "YNAB Import Success",
-                NotificationManager.IMPORTANCE_DEFAULT,
-            ).apply {
-                description = "Shown when a notification is successfully imported into YNAB."
-            },
-            NotificationChannel(
-                CHANNEL_IMPORT_FAILURE,
-                "YNAB Import Failure",
-                NotificationManager.IMPORTANCE_DEFAULT,
-            ).apply {
-                description = "Shown when parsing or importing a transaction into YNAB fails."
-            },
-            NotificationChannel(
-                CHANNEL_IMPORT_DUPLICATE,
-                "Duplicate Notifications",
-                NotificationManager.IMPORTANCE_LOW,
-            ).apply {
-                description = "Shown when a duplicate notification is ignored within the duplicate window."
-            },
-        )
-        manager.createNotificationChannels(channels)
+        FeedbackNotificationChannels.ensureCreated(appContext)
     }
 
     /**

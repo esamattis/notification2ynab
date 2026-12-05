@@ -78,6 +78,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import fi.esamatti.notification2ynab.BuildConfig
+import fi.esamatti.notification2ynab.service.FeedbackNotificationChannels
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -96,8 +97,8 @@ private val SYNC_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern
 
 /**
  * Settings tab for configuring the YNAB API connection, active budget plan, cached accounts,
- * duplicate suppression window, import feedback notifications, custom transaction URL template,
- * recorded history cleanup, and backup export/import.
+ * duplicate suppression window, import feedback notifications and their sound settings, custom
+ * transaction URL template, recorded history cleanup, and backup export/import.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -544,6 +545,34 @@ fun SettingsScreen(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("Send Test Feedback Notification")
+            }
+
+            Text(
+                text = "Notification sounds",
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Text(
+                text = "Change the sound, vibration and importance of each notification type in Android settings.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                FeedbackNotificationChannels.Channel.entries.forEach { channel ->
+                    OutlinedButton(
+                        onClick = { FeedbackNotificationChannels.openSettings(context, channel) },
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(channel.label)
+                    }
+                }
             }
         }
 
