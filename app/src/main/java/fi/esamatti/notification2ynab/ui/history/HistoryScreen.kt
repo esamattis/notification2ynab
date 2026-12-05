@@ -77,6 +77,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import fi.esamatti.notification2ynab.ui.components.AppIcon
+import fi.esamatti.notification2ynab.ui.components.LabeledSection
+import fi.esamatti.notification2ynab.ui.components.LabeledValue
 import fi.esamatti.notification2ynab.data.db.RecordedNotificationEntity
 import fi.esamatti.notification2ynab.data.model.NotificationStatus
 import fi.esamatti.notification2ynab.ui.theme.amountColor
@@ -627,100 +629,76 @@ private fun HistoryEntryCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 StatusBadge(status = entry.status)
-                if (!entry.matchedRuleName.isNullOrBlank()) {
-                    Text(
-                        text = entry.matchedRuleName,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-
-            if (!entry.title.isNullOrBlank()) {
                 Text(
-                    text = entry.title,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
+                    text = if (entry.matchedRuleName.isNullOrBlank()) {
+                        "No rule matched"
+                    } else {
+                        "Rule: ${entry.matchedRuleName}"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (message.isNotBlank()) {
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+
+            LabeledSection(title = "Notification") {
+                LabeledValue(label = "Title", value = entry.title, maxLines = 1)
+                LabeledValue(
+                    label = "Message",
+                    value = message,
                     maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                    valueStyle = MaterialTheme.typography.bodySmall,
                 )
             }
 
-            // Parsed transaction summary when available
+            // Transaction the matched rule produced; only present when a rule matched.
             if (entry.parsedAmountMilliunits != null || !entry.parsedPayee.isNullOrBlank()) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shape = MaterialTheme.shapes.small,
-                    modifier = Modifier.fillMaxWidth(),
+                LabeledSection(
+                    title = transactionSectionTitle(entry.status),
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            if (!entry.parsedPayee.isNullOrBlank()) {
-                                Text(
-                                    text = entry.parsedPayee,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            val accountAndCategory = listOfNotNull(
-                                entry.ynabAccountName?.takeIf { it.isNotBlank() },
-                                entry.ynabCategoryName?.takeIf { it.isNotBlank() },
-                            ).joinToString(" · ")
-                            if (accountAndCategory.isNotEmpty()) {
-                                Text(
-                                    text = accountAndCategory,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                        entry.parsedAmountMilliunits?.let { amount ->
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = AmountParser.formatMilliunits(amount),
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                color = amountColor(amount),
-                            )
-                        }
+                    LabeledValue(
+                        label = "Payee",
+                        value = entry.parsedPayee,
+                        maxLines = 1,
+                        valueWeight = FontWeight.SemiBold,
+                    )
+                    entry.parsedAmountMilliunits?.let { amount ->
+                        LabeledValue(
+                            label = "Amount",
+                            value = AmountParser.formatMilliunits(amount),
+                            valueColor = amountColor(amount),
+                            valueWeight = FontWeight.Bold,
+                        )
+                    }
+                    LabeledValue(label = "Account", value = entry.ynabAccountName, maxLines = 1)
+                    if (!entry.ynabCategoryName.isNullOrBlank()) {
+                        LabeledValue(label = "Category", value = entry.ynabCategoryName, maxLines = 1)
                     }
                 }
             }
 
             if (entry.status == NotificationStatus.FAILED && !entry.errorMessage.isNullOrBlank()) {
-                Text(
-                    text = entry.errorMessage,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                LabeledValue(
+                    label = "Error",
+                    value = entry.errorMessage,
+                    valueStyle = MaterialTheme.typography.bodySmall,
+                    valueColor = MaterialTheme.colorScheme.error,
                 )
             }
             }
         }
     }
+}
+
+/** Heading for the parsed-transaction block, saying whether it actually reached YNAB. */
+private fun transactionSectionTitle(status: NotificationStatus): String = when (status) {
+    NotificationStatus.IMPORTED -> "Imported to YNAB"
+    NotificationStatus.DELETED -> "Deleted from YNAB"
+    NotificationStatus.FAILED -> "YNAB transaction (not imported)"
+    NotificationStatus.DUPLICATE -> "YNAB transaction (skipped as duplicate)"
+    else -> "YNAB transaction (not yet imported)"
 }
 
 @Composable

@@ -78,6 +78,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import fi.esamatti.notification2ynab.ui.components.LabeledSection
+import fi.esamatti.notification2ynab.ui.components.LabeledValue
 import fi.esamatti.notification2ynab.data.db.MonitoredAppEntity
 import fi.esamatti.notification2ynab.data.db.YnabAccountEntity
 import fi.esamatti.notification2ynab.data.model.TransactionDirection
@@ -1184,22 +1186,13 @@ private fun RecentNotificationTestCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (!notification.title.isNullOrBlank()) {
-                Text(
-                    text = notification.title,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (message.isNotBlank()) {
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+            LabeledSection(title = "Notification") {
+                LabeledValue(label = "Title", value = notification.title)
+                LabeledValue(
+                    label = "Message",
+                    value = message,
                     maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
+                    valueStyle = MaterialTheme.typography.bodySmall,
                 )
             }
             when (val result = item.matchResult) {
@@ -1240,10 +1233,27 @@ private fun TemplateVariablesTable(
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-        shape = RoundedCornerShape(8.dp),
+        shape = MaterialTheme.shapes.small,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+            Text(
+                text = "TEMPLATE VARIABLES",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = if (capturedKeys.isEmpty()) {
+                    "Use these as {{name}} in the payee and memo templates."
+                } else {
+                    "Use these as {{name}} in the payee and memo templates. " +
+                        "Highlighted ones come from your regex capture groups."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 2.dp, bottom = 8.dp),
+            )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1316,50 +1326,29 @@ private fun LiveMatchResultBox(
     when (result) {
         is RuleMatchResult.Matched -> {
             val tx = result.transaction
-            Surface(
-                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f),
+            LabeledSection(
+                title = "YNAB transaction this rule would create",
+                containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f),
                 contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                shape = RoundedCornerShape(8.dp),
-                modifier = Modifier.fillMaxWidth(),
             ) {
-                Column(
-                    modifier = Modifier.padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = tx.payeeName,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = AmountParser.formatMilliunits(tx.amountMilliunits),
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                    if (tx.memo.isNotBlank()) {
-                        Text(
-                            text = "Memo: ${tx.memo}",
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Text(
-                        text = "Date: ${tx.dateIso} • Time: ${tx.clockTime}",
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                }
+                LabeledValue(
+                    label = "Payee",
+                    value = tx.payeeName,
+                    maxLines = 1,
+                    valueWeight = FontWeight.SemiBold,
+                )
+                LabeledValue(
+                    label = "Amount",
+                    value = AmountParser.formatMilliunits(tx.amountMilliunits),
+                    valueWeight = FontWeight.Bold,
+                )
+                LabeledValue(label = "Account", value = tx.ynabAccountName, maxLines = 1)
+                LabeledValue(
+                    label = "Memo",
+                    value = tx.memo,
+                    valueStyle = MaterialTheme.typography.bodySmall,
+                )
+                LabeledValue(label = "Date", value = "${tx.dateIso} ${tx.clockTime}".trim())
             }
         }
 
