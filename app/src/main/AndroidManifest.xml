@@ -30,6 +30,14 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".ui.delete.DeleteTransactionActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Notification2Ynab.Dialog" />
+
         <service
             android:name=".service.YnabNotificationListenerService"
             android:exported="true"

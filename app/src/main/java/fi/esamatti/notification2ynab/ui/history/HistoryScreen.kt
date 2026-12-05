@@ -34,10 +34,13 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -89,7 +92,11 @@ private val DETAIL_TIME_FORMATTER: DateTimeFormatter =
 
 /**
  * History tab listing recorded notifications with search, status filter chips, pending retry
- * action, and a detail bottom sheet supporting reprocessing, web-app opening, and rule creation.
+ * action, and a detail bottom sheet supporting reprocessing, web-app opening, YNAB transaction
+ * deletion, and rule creation.
+ *
+ * A non-null [openEntryId] opens that entry's detail sheet (resetting filters if needed) and is
+ * acknowledged through [onOpenEntryConsumed].
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -98,10 +105,20 @@ fun HistoryScreen(
     onShowSnackbar: (String) -> Unit,
     onCreateRuleFromNotification: (packageName: String, title: String, message: String) -> Unit,
     modifier: Modifier = Modifier,
+    openEntryId: Long? = null,
+    onOpenEntryConsumed: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var selectedEntryId by remember { mutableStateOf<Long?>(null) }
+    var confirmYnabDeleteForId by remember { mutableStateOf<Long?>(null) }
+
+    LaunchedEffect(openEntryId) {
+        val entryId = openEntryId ?: return@LaunchedEffect
+        viewModel.revealEntry(entryId)
+        selectedEntryId = entryId
+        onOpenEntryConsumed()
+    }
 
     LaunchedEffect(viewModel, onShowSnackbar) {
         viewModel.snackbarMessages.collect { message ->
@@ -316,6 +333,7 @@ fun HistoryScreen(
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         val transactionUrl = viewModel.renderTransactionUrl(selectedEntry)
         val isRetrying = selectedEntry.id in uiState.retryingIds
+        val isDeletingFromYnab = selectedEntry.id in uiState.deletingIds
 
         ModalBottomSheet(
             onDismissRequest = { selectedEntryId = null },
@@ -325,6 +343,8 @@ fun HistoryScreen(
                 entry = selectedEntry,
                 transactionUrl = transactionUrl,
                 isRetrying = isRetrying,
+                isDeletingFromYnab = isDeletingFromYnab,
+                onDeleteFromYnab = { confirmYnabDeleteForId = selectedEntry.id },
                 onOpenUrl = { url ->
                     val opened = runCatching {
                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
@@ -349,6 +369,55 @@ fun HistoryScreen(
             )
         }
     }
+
+    val confirmEntry = confirmYnabDeleteForId?.let { id -> uiState.entries.firstOrNull { it.id == id } }
+    if (confirmYnabDeleteForId != null && confirmEntry != null) {
+        DeleteFromYnabConfirmDialog(
+            entry = confirmEntry,
+            onConfirm = {
+                confirmYnabDeleteForId = null
+                viewModel.deleteFromYnab(confirmEntry.id)
+            },
+            onDismiss = { confirmYnabDeleteForId = null },
+        )
+    }
+}
+
+/**
+ * Confirmation dialog shown before deleting [entry]'s imported transaction from YNAB.
+ */
+@Composable
+private fun DeleteFromYnabConfirmDialog(
+    entry: RecordedNotificationEntity,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Delete from YNAB?") },
+        text = { Text(describeTransactionForDeletion(entry)) },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text("Delete", color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
+}
+
+/**
+ * Human-readable summary of the transaction that deleting [entry] from YNAB would remove.
+ */
+internal fun describeTransactionForDeletion(entry: RecordedNotificationEntity): String {
+    val payee = entry.parsedPayee?.takeIf { it.isNotBlank() } ?: "this transaction"
+    val amount = entry.parsedAmountMilliunits?.let { " (${AmountParser.formatMilliunits(it)})" }.orEmpty()
+    val account = entry.ynabAccountName?.takeIf { it.isNotBlank() }?.let { " in $it" }.orEmpty()
+    return "The transaction for $payee$amount$account will be permanently deleted from YNAB. " +
+        "The history entry is kept."
 }
 
 @Composable
@@ -650,6 +719,8 @@ private fun HistoryDetailSheetContent(
     entry: RecordedNotificationEntity,
     transactionUrl: String?,
     isRetrying: Boolean,
+    isDeletingFromYnab: Boolean,
+    onDeleteFromYnab: () -> Unit,
     onOpenUrl: (String) -> Unit,
     onRetry: () -> Unit,
     onCreateRule: () -> Unit,
@@ -680,7 +751,7 @@ private fun HistoryDetailSheetContent(
             IconButton(onClick = onDelete) {
                 Icon(
                     imageVector = Icons.Default.Delete,
-                    contentDescription = "Delete entry",
+                    contentDescription = "Delete history entry",
                     tint = MaterialTheme.colorScheme.error,
                 )
             }
@@ -786,6 +857,32 @@ private fun HistoryDetailSheetContent(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Open in Web App")
+                }
+            }
+
+            if (entry.status == NotificationStatus.IMPORTED && !entry.ynabTransactionId.isNullOrBlank()) {
+                OutlinedButton(
+                    onClick = onDeleteFromYnab,
+                    enabled = !isDeletingFromYnab,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error,
+                    ),
+                ) {
+                    if (isDeletingFromYnab) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.DeleteForever,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(if (isDeletingFromYnab) "Deleting from YNAB..." else "Delete from YNAB")
                 }
             }
 
@@ -901,6 +998,11 @@ private fun StatusBadge(status: NotificationStatus) {
             label = "Failed",
             container = MaterialTheme.colorScheme.errorContainer,
             content = MaterialTheme.colorScheme.onErrorContainer,
+        )
+        NotificationStatus.DELETED -> StatusBadgeColors(
+            label = "Deleted",
+            container = MaterialTheme.colorScheme.surfaceVariant,
+            content = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         NotificationStatus.UNMATCHED -> StatusBadgeColors(
             label = "Unmatched",

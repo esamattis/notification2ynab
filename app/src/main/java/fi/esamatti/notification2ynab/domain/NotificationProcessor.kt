@@ -386,6 +386,7 @@ class NotificationProcessor(
                             ),
                         )
                         feedbackNotifier.notifyDuplicate(
+                            notificationId = recorded.id,
                             payee = tx.payeeName,
                             amountMilliunits = tx.amountMilliunits,
                             originalTransactionId = duplicate.ynabTransactionId,

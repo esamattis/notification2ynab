@@ -39,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -88,11 +89,16 @@ private enum class MainTab(
 /**
  * Root Compose navigation shell hosting the top app bar, listener status chip, test-notification
  * trigger, permission/battery banners, bottom navigation bar, and snackbar host.
+ *
+ * When [openHistoryEntryId] is non-null the History tab is selected and that entry's detail sheet
+ * opened; [onHistoryEntryOpened] is then called so the request is handled only once.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Notification2YnabRoot(
     container: AppContainer,
+    openHistoryEntryId: Long? = null,
+    onHistoryEntryOpened: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -108,6 +114,14 @@ fun Notification2YnabRoot(
 
     var selectedTab by rememberSaveable { mutableStateOf(MainTab.RULES) }
     var showTestNotificationDialog by rememberSaveable { mutableStateOf(false) }
+    var historyEntryToOpen by remember { mutableStateOf<Long?>(null) }
+
+    LaunchedEffect(openHistoryEntryId) {
+        val entryId = openHistoryEntryId ?: return@LaunchedEffect
+        selectedTab = MainTab.HISTORY
+        historyEntryToOpen = entryId
+        onHistoryEntryOpened()
+    }
     var hasNotificationAccess by remember {
         mutableStateOf(NotificationAccessHelper.isNotificationAccessGranted(context))
     }
@@ -215,6 +229,8 @@ fun Notification2YnabRoot(
                 MainTab.HISTORY -> HistoryScreen(
                     viewModel = historyViewModel,
                     onShowSnackbar = showSnackbar,
+                    openEntryId = historyEntryToOpen,
+                    onOpenEntryConsumed = { historyEntryToOpen = null },
                     onCreateRuleFromNotification = { packageName, title, message ->
                         selectedTab = MainTab.RULES
                         rulesViewModel.openNewRule(

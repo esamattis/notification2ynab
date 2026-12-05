@@ -56,6 +56,7 @@ class AppViewModelFactory(
                 settingsStore = container.settingsStore,
                 notificationProcessor = container.notificationProcessor,
                 importScheduler = container.importScheduler,
+                transactionDeleter = container.ynabTransactionDeleter,
             ) as T
         }
 

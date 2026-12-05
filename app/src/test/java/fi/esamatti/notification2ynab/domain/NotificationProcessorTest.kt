@@ -607,6 +607,7 @@ class NotificationProcessorTest {
         val duplicateCalls = mutableListOf<DuplicateCall>()
 
         override fun notifyImported(
+            notificationId: Long,
             payee: String,
             amountMilliunits: Long,
             accountName: String?,
@@ -621,6 +622,7 @@ class NotificationProcessorTest {
         }
 
         override fun notifyDuplicate(
+            notificationId: Long,
             payee: String,
             amountMilliunits: Long,
             originalTransactionId: String?,
@@ -635,6 +637,8 @@ class NotificationProcessorTest {
                 planId = planId,
             )
         }
+
+        override fun cancelImportNotification(notificationId: Long) = Unit
 
         override fun sendTestFeedbackNotification(customUrlTemplate: String): Boolean = true
     }

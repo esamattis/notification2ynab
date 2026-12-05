@@ -15,6 +15,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import fi.esamatti.notification2ynab.MainActivity
 import fi.esamatti.notification2ynab.R
+import fi.esamatti.notification2ynab.ui.delete.DeleteTransactionActivity
 import fi.esamatti.notification2ynab.data.model.renderCustomTransactionUrl
 import fi.esamatti.notification2ynab.data.settings.SettingsStore
 import fi.esamatti.notification2ynab.domain.AmountParser
@@ -28,12 +29,16 @@ interface FeedbackNotifier {
     /**
      * Notifies the user that a transaction was successfully imported into YNAB.
      *
-     * [categoryName] is the category YNAB auto-assigned, shown when present.
+     * [notificationId] is the `recorded_notifications.id` row; it keys the posted notification so
+     * [cancelImportNotification] can remove it later. [categoryName] is the category YNAB
+     * auto-assigned, shown when present.
      *
-     * Tapping the notification opens the rendered custom transaction URL if configured,
-     * otherwise [MainActivity].
+     * Tapping opens the row in the History tab of [MainActivity]. Action buttons offer
+     * "Delete from YNAB" (behind a confirmation dialog) and "Open in web" when a custom
+     * transaction URL template is configured.
      */
     fun notifyImported(
+        notificationId: Long,
         payee: String,
         amountMilliunits: Long,
         accountName: String?,
@@ -53,12 +58,15 @@ interface FeedbackNotifier {
     )
 
     /**
-     * Notifies the user that a matching notification was ignored as a recent duplicate.
+     * Notifies the user that the recorded notification [notificationId] was ignored as a recent
+     * duplicate.
      *
-     * Tapping opens the original transaction's custom URL when [originalTransactionId] and
-     * a custom URL template are both present, otherwise [MainActivity].
+     * Tapping opens the duplicate row in the History tab. An "Open in web" action opens the
+     * original transaction's custom URL when [originalTransactionId] and a custom URL template
+     * are both present.
      */
     fun notifyDuplicate(
+        notificationId: Long,
         payee: String,
         amountMilliunits: Long,
         originalTransactionId: String?,
@@ -67,8 +75,15 @@ interface FeedbackNotifier {
     )
 
     /**
+     * Removes the import or duplicate feedback notification posted for the recorded notification
+     * row [notificationId], if it is still shown.
+     */
+    fun cancelImportNotification(notificationId: Long)
+
+    /**
      * Posts a sample import feedback notification using placeholder IDs so the user can verify
-     * notification permission and test tapping [customUrlTemplate] directly from Settings.
+     * notification permission and test the "Open in web" action for [customUrlTemplate]
+     * directly from Settings.
      *
      * Returns `true` if posted, or `false` if notification permission is not granted.
      */
@@ -91,6 +106,7 @@ class AndroidFeedbackNotifier(
     private val nextNotificationId = AtomicInteger(INITIAL_NOTIFICATION_ID)
 
     override fun notifyImported(
+        notificationId: Long,
         payee: String,
         amountMilliunits: Long,
         accountName: String?,
@@ -103,7 +119,7 @@ class AndroidFeedbackNotifier(
         if (!settings.feedbackNotificationsEnabled || !hasNotificationPermission()) return
 
         ensureChannelsCreated()
-        val notificationId = nextNotificationId.getAndIncrement()
+        val androidId = rowNotificationId(notificationId)
         val formattedAmount = AmountParser.formatMilliunits(amountMilliunits)
         val destination = accountName?.takeIf { it.isNotBlank() } ?: "YNAB"
         val category = categoryName?.takeIf { it.isNotBlank() }
@@ -112,25 +128,34 @@ class AndroidFeedbackNotifier(
         } else {
             "$formattedAmount -> $destination"
         }
-        val tapIntent = buildTransactionTapPendingIntent(
+        val webIntent = buildOpenWebPendingIntent(
             customUrlTemplate = settings.customUrlTemplate,
             transactionId = transactionId,
             accountId = accountId,
             planId = planId,
-            requestCode = notificationId,
+            requestCode = androidId,
+        )
+        val deleteIntent = PendingIntent.getActivity(
+            appContext,
+            androidId,
+            DeleteTransactionActivity.createIntent(appContext, notificationId),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val notification = NotificationCompat.Builder(appContext, CHANNEL_IMPORT_SUCCESS)
+        val builder = NotificationCompat.Builder(appContext, CHANNEL_IMPORT_SUCCESS)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle("Imported: $payee")
             .setContentText(contentText)
             .setStyle(NotificationCompat.BigTextStyle().bigText(contentText))
             .setAutoCancel(true)
-            .setContentIntent(tapIntent)
+            .setContentIntent(buildHistoryEntryPendingIntent(notificationId, androidId))
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .build()
+            .addAction(0, "Delete from YNAB", deleteIntent)
+        if (webIntent != null) {
+            builder.addAction(0, "Open in web", webIntent)
+        }
 
-        postNotification(notificationId, notification)
+        postNotification(TAG_IMPORT, androidId, builder.build())
     }
 
     override fun notifyFailed(
@@ -160,10 +185,11 @@ class AndroidFeedbackNotifier(
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .build()
 
-        postNotification(notificationId, notification)
+        postNotification(null, notificationId, notification)
     }
 
     override fun notifyDuplicate(
+        notificationId: Long,
         payee: String,
         amountMilliunits: Long,
         originalTransactionId: String?,
@@ -174,26 +200,35 @@ class AndroidFeedbackNotifier(
         if (!settings.feedbackNotificationsEnabled || !hasNotificationPermission()) return
 
         ensureChannelsCreated()
-        val notificationId = nextNotificationId.getAndIncrement()
+        val androidId = rowNotificationId(notificationId)
         val formattedAmount = AmountParser.formatMilliunits(amountMilliunits)
-        val tapIntent = buildTransactionTapPendingIntent(
+        val webIntent = buildOpenWebPendingIntent(
             customUrlTemplate = settings.customUrlTemplate,
             transactionId = originalTransactionId,
             accountId = accountId,
             planId = planId,
-            requestCode = notificationId,
+            requestCode = androidId,
         )
 
-        val notification = NotificationCompat.Builder(appContext, CHANNEL_IMPORT_DUPLICATE)
+        val builder = NotificationCompat.Builder(appContext, CHANNEL_IMPORT_DUPLICATE)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle("Duplicate ignored: $payee")
             .setContentText("$formattedAmount (already imported recently)")
             .setAutoCancel(true)
-            .setContentIntent(tapIntent)
+            .setContentIntent(buildHistoryEntryPendingIntent(notificationId, androidId))
             .setPriority(NotificationCompat.PRIORITY_LOW)
-            .build()
+        if (webIntent != null) {
+            builder.addAction(0, "Open in web", webIntent)
+        }
 
-        postNotification(notificationId, notification)
+        postNotification(TAG_DUPLICATE, androidId, builder.build())
+    }
+
+    override fun cancelImportNotification(notificationId: Long) {
+        val manager = NotificationManagerCompat.from(appContext)
+        val androidId = rowNotificationId(notificationId)
+        manager.cancel(TAG_IMPORT, androidId)
+        manager.cancel(TAG_DUPLICATE, androidId)
     }
 
     override fun sendTestFeedbackNotification(customUrlTemplate: String): Boolean {
@@ -209,7 +244,7 @@ class AndroidFeedbackNotifier(
             accountId = TEST_ACCOUNT_ID,
             planId = planId,
         )
-        val tapIntent = buildTransactionTapPendingIntent(
+        val webIntent = buildOpenWebPendingIntent(
             customUrlTemplate = customUrlTemplate,
             transactionId = TEST_TRANSACTION_ID,
             accountId = TEST_ACCOUNT_ID,
@@ -217,22 +252,24 @@ class AndroidFeedbackNotifier(
             requestCode = notificationId,
         )
         val contentText = if (renderedUrl != null) {
-            "Tap to open: $renderedUrl"
+            "-12.34 -> Checking. \"Open in web\" opens: $renderedUrl"
         } else {
             "-12.34 -> Checking (tap to open app)"
         }
 
-        val notification = NotificationCompat.Builder(appContext, CHANNEL_IMPORT_SUCCESS)
+        val builder = NotificationCompat.Builder(appContext, CHANNEL_IMPORT_SUCCESS)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle("Test import: Sample Coffee")
             .setContentText(contentText)
             .setStyle(NotificationCompat.BigTextStyle().bigText(contentText))
             .setAutoCancel(true)
-            .setContentIntent(tapIntent)
+            .setContentIntent(buildMainActivityPendingIntent(requestCode = notificationId))
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .build()
+        if (webIntent != null) {
+            builder.addAction(0, "Open in web", webIntent)
+        }
 
-        postNotification(notificationId, notification)
+        postNotification(null, notificationId, builder.build())
         return true
     }
 
@@ -277,13 +314,17 @@ class AndroidFeedbackNotifier(
         manager.createNotificationChannels(channels)
     }
 
-    private fun buildTransactionTapPendingIntent(
+    /**
+     * Returns a pending intent opening the rendered custom transaction URL, or `null` when there is
+     * no [transactionId] or the template is blank/invalid.
+     */
+    private fun buildOpenWebPendingIntent(
         customUrlTemplate: String,
         transactionId: String?,
         accountId: String?,
         planId: String?,
         requestCode: Int,
-    ): PendingIntent {
+    ): PendingIntent? {
         val renderedUrl = transactionId?.let { txId ->
             renderCustomTransactionUrl(
                 template = customUrlTemplate,
@@ -291,20 +332,26 @@ class AndroidFeedbackNotifier(
                 accountId = accountId,
                 planId = planId,
             )
+        } ?: return null
+        val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(renderedUrl)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        if (renderedUrl != null) {
-            val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(renderedUrl)).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            return PendingIntent.getActivity(
-                appContext,
-                requestCode,
-                viewIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
-        }
-        return buildMainActivityPendingIntent(requestCode)
+        return PendingIntent.getActivity(
+            appContext,
+            requestCode,
+            viewIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
     }
+
+    /** Returns a pending intent opening the History detail sheet for the row [notificationId]. */
+    private fun buildHistoryEntryPendingIntent(notificationId: Long, requestCode: Int): PendingIntent =
+        PendingIntent.getActivity(
+            appContext,
+            requestCode,
+            MainActivity.createHistoryEntryIntent(appContext, notificationId),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
 
     private fun buildMainActivityPendingIntent(requestCode: Int): PendingIntent {
         val intent = Intent(appContext, MainActivity::class.java).apply {
@@ -319,9 +366,15 @@ class AndroidFeedbackNotifier(
     }
 
     @SuppressLint("MissingPermission")
-    private fun postNotification(notificationId: Int, notification: android.app.Notification) {
-        NotificationManagerCompat.from(appContext).notify(notificationId, notification)
+    private fun postNotification(tag: String?, notificationId: Int, notification: android.app.Notification) {
+        NotificationManagerCompat.from(appContext).notify(tag, notificationId, notification)
     }
+
+    /**
+     * Android notification ID for per-row notifications. Rows are posted under [TAG_IMPORT] or
+     * [TAG_DUPLICATE], so these IDs never collide with the counter-based untagged IDs.
+     */
+    private fun rowNotificationId(notificationId: Long): Int = (notificationId and 0x7FFFFFFF).toInt()
 
     companion object {
         /** Notification channel ID for successful YNAB transaction imports. */
@@ -334,6 +387,8 @@ class AndroidFeedbackNotifier(
         const val CHANNEL_IMPORT_DUPLICATE: String = "import_duplicate"
 
         private const val INITIAL_NOTIFICATION_ID: Int = 1000
+        private const val TAG_IMPORT: String = "import"
+        private const val TAG_DUPLICATE: String = "duplicate"
         private const val TEST_TRANSACTION_ID: String = "test-transaction-id"
         private const val TEST_ACCOUNT_ID: String = "test-account-id"
         private const val TEST_PLAN_ID: String = "test-plan-id"

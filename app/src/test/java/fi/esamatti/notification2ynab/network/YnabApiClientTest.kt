@@ -482,4 +482,37 @@ class YnabApiClientTest {
         assertTrue(error.message.contains("[REDACTED]"))
         assertTrue(error.message.contains("Bearer [REDACTED]"))
     }
+
+    @Test
+    fun deleteTransaction_success_sendsDeleteToTransactionPath() = runTest {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"data":{"transaction":{"id":"tx-1","deleted":true},"server_knowledge":5}}"""),
+        )
+
+        val result = client.deleteTransaction(testToken, "plan-1", "tx-1")
+
+        assertTrue(result is YnabApiResult.Success)
+        val recorded = server.takeRequest()
+        assertEquals("DELETE", recorded.method)
+        assertEquals("/v1/plans/plan-1/transactions/tx-1", recorded.path)
+        assertEquals("Bearer $testToken", recorded.getHeader("Authorization"))
+    }
+
+    @Test
+    fun deleteTransaction_notFound_reportsClientError404() = runTest {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(404)
+                .setBody("""{"error":{"id":"404.2","name":"resource_not_found","detail":"Resource not found"}}"""),
+        )
+
+        val result = client.deleteTransaction(testToken, "plan-1", "tx-missing")
+
+        assertTrue(result is YnabApiResult.Failure)
+        val error = (result as YnabApiResult.Failure).error
+        assertTrue(error is YnabApiError.ClientError)
+        assertEquals(404, error.httpStatusCode)
+    }
 }

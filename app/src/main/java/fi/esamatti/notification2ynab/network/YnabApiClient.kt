@@ -43,6 +43,19 @@ interface YnabApiClient {
         planId: String,
         request: CreateYnabTransactionRequest,
     ): YnabApiResult<YnabCreatedTransaction>
+
+    /**
+     * Deletes the transaction [transactionId] in [planId] via
+     * `DELETE /plans/{plan_id}/transactions/{transaction_id}`.
+     *
+     * A `404` is reported as [YnabApiError.ClientError] with `httpStatusCode = 404` so callers can
+     * treat an already-deleted transaction as success.
+     */
+    suspend fun deleteTransaction(
+        accessToken: String,
+        planId: String,
+        transactionId: String,
+    ): YnabApiResult<Unit>
 }
 
 /**
@@ -142,6 +155,29 @@ class OkHttpYnabApiClient(
                 categoryName = tx.categoryName?.ifBlank { null },
             )
         }
+    }
+
+    override suspend fun deleteTransaction(
+        accessToken: String,
+        planId: String,
+        transactionId: String,
+    ): YnabApiResult<Unit> {
+        if (accessToken.isBlank()) {
+            return YnabApiResult.Failure(
+                YnabApiError.Unauthorized(message = "YNAB access token is missing."),
+            )
+        }
+
+        val url = buildUrl("plans", planId, "transactions", transactionId)
+        val httpRequest = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer ${accessToken.trim()}")
+            .header("Accept", ACCEPT_JSON)
+            .delete()
+            .build()
+
+        // The response echoes the deleted transaction; only success matters here.
+        return executeRequest(httpRequest, accessToken) { }
     }
 
     private suspend fun <T> executeGet(

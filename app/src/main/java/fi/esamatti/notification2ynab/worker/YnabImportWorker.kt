@@ -125,6 +125,7 @@ class YnabImportWorker(
                 }
 
                 feedbackNotifier.notifyImported(
+                    notificationId = entry.id,
                     payee = payeeName,
                     amountMilliunits = amountMilliunits,
                     accountName = resolvedAccountName,

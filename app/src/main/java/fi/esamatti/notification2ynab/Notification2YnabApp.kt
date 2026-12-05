@@ -9,6 +9,8 @@ import fi.esamatti.notification2ynab.data.repository.AppRepository
 import fi.esamatti.notification2ynab.data.settings.EncryptedSettingsStore
 import fi.esamatti.notification2ynab.data.settings.SettingsStore
 import fi.esamatti.notification2ynab.domain.NotificationProcessor
+import fi.esamatti.notification2ynab.domain.RepositoryNotificationStorage
+import fi.esamatti.notification2ynab.domain.YnabTransactionDeleter
 import fi.esamatti.notification2ynab.network.OkHttpYnabApiClient
 import fi.esamatti.notification2ynab.network.YnabApiClient
 import fi.esamatti.notification2ynab.service.AndroidFeedbackNotifier
@@ -55,6 +57,16 @@ class AppContainer(context: Context) {
         AndroidFeedbackNotifier(
             context = appContext,
             settingsStore = settingsStore,
+        )
+    }
+
+    /** Deletes imported YNAB transactions from History and from import feedback notifications. */
+    val ynabTransactionDeleter: YnabTransactionDeleter by lazy {
+        YnabTransactionDeleter(
+            storage = RepositoryNotificationStorage(repository),
+            settingsStore = settingsStore,
+            ynabApiClient = ynabApiClient,
+            feedbackNotifier = feedbackNotifier,
         )
     }
 

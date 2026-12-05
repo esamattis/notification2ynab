@@ -9,8 +9,10 @@ import fi.esamatti.notification2ynab.data.repository.AppRepository
 import fi.esamatti.notification2ynab.data.settings.SettingsStore
 import fi.esamatti.notification2ynab.domain.AiRulePromptBuilder
 import fi.esamatti.notification2ynab.domain.AmountParser
+import fi.esamatti.notification2ynab.domain.DeleteTransactionResult
 import fi.esamatti.notification2ynab.domain.NotificationProcessor
 import fi.esamatti.notification2ynab.domain.ProcessOutcome
+import fi.esamatti.notification2ynab.domain.YnabTransactionDeleter
 import fi.esamatti.notification2ynab.domain.effectiveMessage
 import fi.esamatti.notification2ynab.worker.ImportScheduler
 import kotlinx.coroutines.CancellationException
@@ -36,7 +38,8 @@ enum class HistoryFilter(val label: String) {
     UNMATCHED("Unmatched"),
     FAILED("Failed"),
     DUPLICATE("Duplicate"),
-    PENDING("Pending");
+    PENDING("Pending"),
+    DELETED("Deleted");
 
     /** Returns `true` when [status] matches this filter chip. */
     fun matches(status: NotificationStatus): Boolean = when (this) {
@@ -46,6 +49,7 @@ enum class HistoryFilter(val label: String) {
         FAILED -> status == NotificationStatus.FAILED
         DUPLICATE -> status == NotificationStatus.DUPLICATE
         PENDING -> status == NotificationStatus.PENDING || status == NotificationStatus.RETRYING
+        DELETED -> status == NotificationStatus.DELETED
     }
 }
 
@@ -73,6 +77,7 @@ data class AiPromptCopyEvent(
  * @property customUrlTemplate Configured custom transaction URL template from settings.
  * @property ynabPlanId Active YNAB plan ID from settings.
  * @property retryingIds Notification IDs currently being reprocessed.
+ * @property deletingIds Notification IDs whose YNAB transaction is currently being deleted.
  * @property isSelectionMode Whether multi-select mode for copying an AI prompt is active.
  * @property selectedIds Notification IDs currently selected in multi-select mode.
  * @property isGeneratingPrompt Whether an AI prompt is currently being assembled from DB state.
@@ -86,6 +91,7 @@ data class HistoryUiState(
     val customUrlTemplate: String = "",
     val ynabPlanId: String? = null,
     val retryingIds: Set<Long> = emptySet(),
+    val deletingIds: Set<Long> = emptySet(),
     val isSelectionMode: Boolean = false,
     val selectedIds: Set<Long> = emptySet(),
     val isGeneratingPrompt: Boolean = false,
@@ -100,18 +106,20 @@ private data class HistorySelectionState(
 
 /**
  * ViewModel for the History tab exposing filtered recorded notifications, retry/reprocess
- * controls, custom web-app URL rendering, and single-entry deletion.
+ * controls, custom web-app URL rendering, YNAB transaction deletion, and single-entry deletion.
  */
 class HistoryViewModel(
     private val repository: AppRepository,
     private val settingsStore: SettingsStore,
     private val notificationProcessor: NotificationProcessor,
     private val importScheduler: ImportScheduler,
+    private val transactionDeleter: YnabTransactionDeleter,
 ) : ViewModel() {
 
     private val selectedFilter = MutableStateFlow(HistoryFilter.ALL)
     private val searchQuery = MutableStateFlow("")
     private val retryingIds = MutableStateFlow<Set<Long>>(emptySet())
+    private val deletingIds = MutableStateFlow<Set<Long>>(emptySet())
     private val selectionState = MutableStateFlow(HistorySelectionState())
     private var promptJob: Job? = null
     private var nextPromptRequestId: Long = 0L
@@ -130,12 +138,14 @@ class HistoryViewModel(
         selectedFilter,
         searchQuery,
         retryingIds,
+        deletingIds,
         selectionState,
-    ) { filter, query, retrying, selection ->
+    ) { filter, query, retrying, deleting, selection ->
         FilterAndSelection(
             filter = filter,
             query = query,
             retryingIds = retrying,
+            deletingIds = deleting,
             selection = selection,
         )
     }
@@ -170,6 +180,7 @@ class HistoryViewModel(
             customUrlTemplate = settings.customUrlTemplate,
             ynabPlanId = settings.ynabPlanId,
             retryingIds = controls.retryingIds,
+            deletingIds = controls.deletingIds,
             isSelectionMode = controls.selection.isSelectionMode,
             selectedIds = activeSelectedIds,
             isGeneratingPrompt = controls.selection.isGeneratingPrompt,
@@ -367,6 +378,42 @@ class HistoryViewModel(
         _snackbarMessages.tryEmit("Re-queued pending imports.")
     }
 
+    /**
+     * Shows [notificationId] regardless of the active filter and search, so an entry opened from a
+     * feedback notification is always visible, and leaves multi-select mode.
+     */
+    fun revealEntry(notificationId: Long) {
+        if (uiState.value.entries.any { it.id == notificationId }) return
+        selectedFilter.value = HistoryFilter.ALL
+        searchQuery.value = ""
+        exitSelectionMode()
+    }
+
+    /**
+     * Deletes the YNAB transaction imported for [notificationId] and marks the row `DELETED`,
+     * emitting a snackbar with the outcome. The local history entry is kept.
+     */
+    fun deleteFromYnab(notificationId: Long) {
+        if (notificationId in deletingIds.value) return
+        deletingIds.update { it + notificationId }
+
+        viewModelScope.launch {
+            try {
+                val message = when (val result = transactionDeleter.deleteImportedTransaction(notificationId)) {
+                    DeleteTransactionResult.Deleted -> "Deleted transaction from YNAB."
+                    is DeleteTransactionResult.Failed -> result.message
+                }
+                _snackbarMessages.tryEmit(message)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _snackbarMessages.tryEmit(e.message ?: "Failed to delete transaction from YNAB.")
+            } finally {
+                deletingIds.update { it - notificationId }
+            }
+        }
+    }
+
     /** Deletes a single recorded notification row by [notificationId]. */
     fun deleteNotification(notificationId: Long) {
         viewModelScope.launch {
@@ -380,6 +427,7 @@ class HistoryViewModel(
      * no YNAB transaction ID is recorded or the custom URL template is blank/invalid.
      */
     fun renderTransactionUrl(entry: RecordedNotificationEntity): String? {
+        if (entry.status == NotificationStatus.DELETED) return null
         val txId = entry.ynabTransactionId?.takeIf { it.isNotBlank() } ?: return null
         val settings = settingsStore.current()
         return renderCustomTransactionUrl(
@@ -407,6 +455,7 @@ class HistoryViewModel(
         val filter: HistoryFilter,
         val query: String,
         val retryingIds: Set<Long>,
+        val deletingIds: Set<Long>,
         val selection: HistorySelectionState,
     )
 
