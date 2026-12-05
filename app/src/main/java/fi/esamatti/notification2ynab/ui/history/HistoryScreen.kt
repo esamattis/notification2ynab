@@ -76,8 +76,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import fi.esamatti.notification2ynab.ui.components.AppIcon
 import fi.esamatti.notification2ynab.data.db.RecordedNotificationEntity
 import fi.esamatti.notification2ynab.data.model.NotificationStatus
+import fi.esamatti.notification2ynab.ui.theme.amountColor
 import fi.esamatti.notification2ynab.domain.AmountParser
 import fi.esamatti.notification2ynab.domain.effectiveMessage
 import java.time.Instant
@@ -580,6 +582,12 @@ private fun HistoryEntryCard(
                     onCheckedChange = { onClick() },
                 )
             }
+            AppIcon(
+                packageName = entry.packageName,
+                contentDescription = null,
+                modifier = Modifier.size(36.dp),
+            )
+            Spacer(modifier = Modifier.width(12.dp))
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -653,7 +661,7 @@ private fun HistoryEntryCard(
             if (entry.parsedAmountMilliunits != null || !entry.parsedPayee.isNullOrBlank()) {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shape = RoundedCornerShape(8.dp),
+                    shape = MaterialTheme.shapes.small,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
@@ -694,6 +702,7 @@ private fun HistoryEntryCard(
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold,
+                                color = amountColor(amount),
                             )
                         }
                     }

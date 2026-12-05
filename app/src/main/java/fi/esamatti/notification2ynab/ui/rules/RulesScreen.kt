@@ -73,6 +73,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import fi.esamatti.notification2ynab.ui.components.AppIcon
 import fi.esamatti.notification2ynab.data.db.ParsingRuleEntity
 import fi.esamatti.notification2ynab.data.model.TransactionDirection
 import fi.esamatti.notification2ynab.domain.NotificationRegex
@@ -301,6 +302,12 @@ private fun AppRuleGroupHeader(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
+        AppIcon(
+            packageName = group.packageName,
+            contentDescription = null,
+            modifier = Modifier.size(40.dp),
+        )
+        Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,

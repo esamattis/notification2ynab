@@ -1,7 +1,5 @@
 package fi.esamatti.notification2ynab.ui.apps
 
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,7 +19,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -47,13 +44,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import fi.esamatti.notification2ynab.ui.components.AppIcon
 import fi.esamatti.notification2ynab.data.apps.InstalledAppInfo
 
 /**
@@ -237,7 +232,7 @@ private fun AppRow(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        AppIcon(app = item.app, modifier = Modifier.size(44.dp))
+        AppIcon(icon = item.app.icon, contentDescription = item.app.appName, modifier = Modifier.size(44.dp))
 
         Spacer(modifier = Modifier.width(12.dp))
 
@@ -307,41 +302,6 @@ private fun AppRow(
 }
 
 @Composable
-private fun AppIcon(
-    app: InstalledAppInfo,
-    modifier: Modifier = Modifier,
-) {
-    val imageBitmap = remember(app.packageName, app.icon) {
-        try {
-            app.icon?.toBitmap(width = 96, height = 96)?.asImageBitmap()
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    if (imageBitmap != null) {
-        Image(
-            bitmap = imageBitmap,
-            contentDescription = app.appName,
-            modifier = modifier.clip(RoundedCornerShape(10.dp)),
-        )
-    } else {
-        Box(
-            modifier = modifier
-                .clip(RoundedCornerShape(10.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Default.Android,
-                contentDescription = app.appName,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
-
-@Composable
 private fun SmallBadge(
     text: String,
     containerColor: Color,
@@ -388,7 +348,7 @@ private fun AppFiltersSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                AppIcon(app = item.app, modifier = Modifier.size(40.dp))
+                AppIcon(icon = item.app.icon, contentDescription = item.app.appName, modifier = Modifier.size(40.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = item.app.appName,

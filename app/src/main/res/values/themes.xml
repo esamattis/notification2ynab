@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.Notification2Ynab" parent="android:Theme.Material.Light.NoActionBar" />
+    <!-- Window background matches the Compose theme's background to avoid a flash on launch. -->
+    <style name="Theme.Notification2Ynab" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/app_background</item>
+    </style>
 
     <!-- Transparent window for dialog-only activities launched from notification actions. -->
     <style name="Theme.Notification2Ynab.Dialog" parent="android:Theme.Material.Light.NoActionBar">
