@@ -49,7 +49,7 @@ data class BackupFile(
 data class BackupSettings(
     val ynabPlanId: String? = null,
     val ynabPlanName: String? = null,
-    val duplicateWindowSeconds: Int = 120,
+    val duplicateWindowSeconds: Int = AppSettings.DEFAULT_DUPLICATE_WINDOW_SECONDS,
     val feedbackNotificationsEnabled: Boolean = true,
     val customUrlTemplate: String = "",
     val lastAccountsSyncAt: Long? = null,

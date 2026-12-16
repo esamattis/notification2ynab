@@ -86,9 +86,11 @@ import java.time.format.DateTimeFormatter
 
 private val DUPLICATE_WINDOW_PRESETS = listOf(
     0 to "Off (0s)",
-    60 to "60s",
-    120 to "120s",
-    300 to "300s",
+    60 to "1m",
+    120 to "2m",
+    300 to "5m",
+    600 to "10m",
+    900 to "15m",
 )
 
 private const val YNAB_DEVELOPER_SETTINGS_URL = "https://app.ynab.com/settings/developer"

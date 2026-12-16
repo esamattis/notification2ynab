@@ -13,7 +13,7 @@ data class AppSettings(
     val ynabApiToken: String = "",
     val ynabPlanId: String? = null,
     val ynabPlanName: String? = null,
-    val duplicateWindowSeconds: Int = 120,
+    val duplicateWindowSeconds: Int = DEFAULT_DUPLICATE_WINDOW_SECONDS,
     val feedbackNotificationsEnabled: Boolean = true,
     val customUrlTemplate: String = "",
     val lastAccountsSyncAt: Long? = null,
@@ -21,6 +21,11 @@ data class AppSettings(
     /** `true` when both a Personal Access Token and a target YNAB plan are configured. */
     val isYnabConfigured: Boolean
         get() = ynabApiToken.isNotBlank() && !ynabPlanId.isNullOrBlank()
+
+    companion object {
+        /** Default duplicate suppression window in seconds (5 minutes). */
+        const val DEFAULT_DUPLICATE_WINDOW_SECONDS: Int = 300
+    }
 }
 
 /**

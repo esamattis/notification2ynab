@@ -852,7 +852,7 @@ fun RuleEditorSheet(
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                             Text(
-                                text = "Automatically clear the source notification once imported to YNAB.",
+                                text = "Automatically clear the source notification once imported to YNAB or ignored as a duplicate.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

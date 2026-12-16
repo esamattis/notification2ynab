@@ -133,7 +133,9 @@ class EncryptedSettingsStore(
             ynabApiToken = token,
             ynabPlanId = prefs.getString(KEY_YNAB_PLAN_ID, null),
             ynabPlanName = prefs.getString(KEY_YNAB_PLAN_NAME, null),
-            duplicateWindowSeconds = prefs.getInt(KEY_DUPLICATE_WINDOW_SECONDS, 120).coerceAtLeast(0),
+            duplicateWindowSeconds = prefs
+                .getInt(KEY_DUPLICATE_WINDOW_SECONDS, AppSettings.DEFAULT_DUPLICATE_WINDOW_SECONDS)
+                .coerceAtLeast(0),
             feedbackNotificationsEnabled = prefs.getBoolean(KEY_FEEDBACK_NOTIFICATIONS_ENABLED, true),
             customUrlTemplate = prefs.getString(KEY_CUSTOM_URL_TEMPLATE, "") ?: "",
             lastAccountsSyncAt = if (lastSyncRaw > 0L) lastSyncRaw else null,

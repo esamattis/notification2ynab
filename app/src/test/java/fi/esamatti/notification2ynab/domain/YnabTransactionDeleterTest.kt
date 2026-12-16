@@ -108,6 +108,7 @@ class YnabTransactionDeleterTest {
         val rows = mutableMapOf<Long, RecordedNotificationEntity>()
         override suspend fun getMonitoredApp(packageName: String): MonitoredAppEntity? = null
         override suspend fun getEnabledRulesForPackage(packageName: String): List<ParsingRuleEntity> = emptyList()
+        override suspend fun getRuleById(id: Long): ParsingRuleEntity? = null
         override suspend fun getNotificationById(id: Long): RecordedNotificationEntity? = rows[id]
         override suspend fun findLatestByNotificationKey(notificationKey: String): RecordedNotificationEntity? = null
         override suspend fun insertNotification(entity: RecordedNotificationEntity): Long = entity.id

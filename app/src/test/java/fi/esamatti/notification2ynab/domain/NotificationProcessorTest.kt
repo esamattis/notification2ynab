@@ -26,6 +26,7 @@ class NotificationProcessorTest {
     private lateinit var settingsStore: FakeSettingsStore
     private lateinit var scheduler: FakeImportScheduler
     private lateinit var notifier: FakeFeedbackNotifier
+    private lateinit var dismissedKeys: MutableList<String>
     private lateinit var processor: NotificationProcessor
 
     @Before
@@ -41,12 +42,14 @@ class NotificationProcessorTest {
         )
         scheduler = FakeImportScheduler()
         notifier = FakeFeedbackNotifier()
+        dismissedKeys = mutableListOf()
         processor = NotificationProcessor(
             storage = storage,
             settingsStore = settingsStore,
             importScheduler = scheduler,
             feedbackNotifier = notifier,
             zoneId = ZoneOffset.UTC,
+            onDismissNotification = { dismissedKeys += it },
         )
     }
 
@@ -212,6 +215,100 @@ class NotificationProcessorTest {
         assertEquals(-6700L, saved.parsedAmountMilliunits)
         assertEquals(1, notifier.duplicateCalls.size)
         assertEquals("ynab-tx-99", notifier.duplicateCalls.single().originalTransactionId)
+        assertTrue(dismissedKeys.isEmpty())
+    }
+
+    @Test
+    fun dismissesSourceNotificationOnDuplicateWhenRuleEnablesDismissAfterImport() = runTest {
+        storage.monitoredApps[BANK_PACKAGE] = monitoredApp(packageName = BANK_PACKAGE)
+        storage.rules += sampleRule(
+            id = 10L,
+            messageRegex = """Paid (?<amount>[0-9.,]+) EUR at (?<merchant>.+)""",
+            payeeTemplate = "{{merchant}}",
+            ynabAccountId = "acc-checking",
+            ynabAccountName = "Checking",
+            dismissAfterImport = true,
+        )
+
+        storage.insertNotification(
+            RecordedNotificationEntity(
+                packageName = BANK_PACKAGE,
+                appName = "My Bank",
+                title = "Card payment",
+                text = "Paid 6,70 EUR at Coffee Roasters",
+                bigText = null,
+                payloadJson = "{}",
+                notificationKey = "key-original",
+                postTime = 1_700_000_000_000L,
+                receivedAt = 1_700_000_000_000L,
+                status = NotificationStatus.IMPORTED,
+                matchedRuleId = 10L,
+                matchedRuleName = "Card purchase",
+                parsedAmountMilliunits = -6700L,
+                parsedPayee = "Coffee Roasters",
+                ynabAccountId = "acc-checking",
+                ynabAccountName = "Checking",
+                ynabTransactionId = "ynab-tx-99",
+                isTest = false,
+            ),
+        )
+
+        val outcome = processor.processIncomingNotification(
+            payload = samplePayload(
+                text = "Paid 6,70 EUR at Coffee Roasters",
+                postTime = 1_700_000_030_000L,
+                receivedAt = 1_700_000_030_000L,
+            ),
+            notificationKey = "key-dup",
+        )
+
+        assertTrue(outcome is ProcessOutcome.Duplicate)
+        assertEquals(listOf("key-dup"), dismissedKeys)
+        assertEquals(1, notifier.duplicateCalls.size)
+    }
+
+    @Test
+    fun doesNotDismissTestNotificationOnDuplicate() = runTest {
+        storage.rules += sampleRule(
+            id = 10L,
+            messageRegex = """Paid (?<amount>[0-9.,]+) EUR at (?<merchant>.+)""",
+            payeeTemplate = "{{merchant}}",
+            ynabAccountId = "acc-checking",
+            ynabAccountName = "Checking",
+            dismissAfterImport = true,
+        )
+        storage.insertNotification(
+            RecordedNotificationEntity(
+                packageName = BANK_PACKAGE,
+                appName = "My Bank",
+                title = "Card payment",
+                text = "Paid 6,70 EUR at Coffee Roasters",
+                bigText = null,
+                payloadJson = "{}",
+                notificationKey = "key-original",
+                postTime = 1_700_000_000_000L,
+                receivedAt = 1_700_000_000_000L,
+                status = NotificationStatus.IMPORTED,
+                matchedRuleId = 10L,
+                parsedAmountMilliunits = -6700L,
+                parsedPayee = "Coffee Roasters",
+                ynabAccountId = "acc-checking",
+                isTest = false,
+            ),
+        )
+
+        val outcome = processor.processIncomingNotification(
+            payload = samplePayload(
+                text = "Paid 6,70 EUR at Coffee Roasters",
+                postTime = 1_700_000_030_000L,
+                receivedAt = 1_700_000_030_000L,
+            ),
+            notificationKey = "key-test-dup",
+            isTest = true,
+        )
+
+        assertTrue(outcome is ProcessOutcome.Duplicate)
+        assertTrue(dismissedKeys.isEmpty())
     }
 
     @Test
@@ -351,20 +448,114 @@ class NotificationProcessorTest {
     }
 
     @Test
-    fun recordsRepostOfRemovedKeyWithUnchangedContent() = runTest {
+    fun recordsRepostOfRemovedKeyWithUnchangedContentAndNewPostTime() = runTest {
         storage.monitoredApps[BANK_PACKAGE] = monitoredApp(packageName = BANK_PACKAGE)
         val key = "0|$BANK_PACKAGE|42|null|10001"
-        val payload = samplePayload(title = "Card payment", text = "Paid 2,35 EUR at K-Market")
+        val firstPayload = samplePayload(
+            title = "Card payment",
+            text = "Paid 2,35 EUR at K-Market",
+            postTime = 1_700_000_000_000L,
+            receivedAt = 1_700_000_000_000L,
+        )
+        val secondPayload = samplePayload(
+            title = "Card payment",
+            text = "Paid 2,35 EUR at K-Market",
+            postTime = 1_700_000_060_000L,
+            receivedAt = 1_700_000_060_000L,
+        )
 
-        processor.processIncomingNotification(payload = payload, notificationKey = key)
+        processor.processIncomingNotification(payload = firstPayload, notificationKey = key)
         val repostOutcome = processor.processIncomingNotification(
-            payload = payload,
+            payload = secondPayload,
             notificationKey = key,
             suppressUnchangedUpdate = false,
         )
 
         assertTrue(repostOutcome != ProcessOutcome.FilteredOut)
         assertEquals(2, storage.notifications.size)
+    }
+
+    @Test
+    fun filtersExactRedeliveryOfRemovedKeyWithSamePostTimeAndRedismissesWhenImported() = runTest {
+        storage.monitoredApps[BANK_PACKAGE] = monitoredApp(packageName = BANK_PACKAGE)
+        storage.rules += sampleRule(
+            id = 10L,
+            messageRegex = """Paid (?<amount>[0-9.,]+) EUR at (?<merchant>.+)""",
+            payeeTemplate = "{{merchant}}",
+            ynabAccountId = "acc-checking",
+            ynabAccountName = "Checking",
+            dismissAfterImport = true,
+        )
+        val key = "0|$BANK_PACKAGE|42|null|10001"
+        storage.insertNotification(
+            RecordedNotificationEntity(
+                packageName = BANK_PACKAGE,
+                appName = "My Bank",
+                title = "Card payment",
+                text = "Paid 2,35 EUR at K-Market",
+                bigText = null,
+                payloadJson = "{}",
+                notificationKey = key,
+                postTime = 1_700_000_000_000L,
+                receivedAt = 1_700_000_000_000L,
+                status = NotificationStatus.IMPORTED,
+                matchedRuleId = 10L,
+                parsedAmountMilliunits = -2350L,
+                parsedPayee = "K-Market",
+                ynabAccountId = "acc-checking",
+                ynabTransactionId = "ynab-tx-1",
+                isTest = false,
+            ),
+        )
+
+        val redeliveryOutcome = processor.processIncomingNotification(
+            payload = samplePayload(
+                title = "Card payment",
+                text = "Paid 2,35 EUR at K-Market",
+                postTime = 1_700_000_000_000L,
+                receivedAt = 1_700_000_300_000L,
+            ),
+            notificationKey = key,
+            suppressUnchangedUpdate = false,
+        )
+
+        assertEquals(ProcessOutcome.FilteredOut, redeliveryOutcome)
+        assertEquals(1, storage.notifications.size)
+        assertTrue(scheduler.scheduledIds.isEmpty())
+        assertTrue(notifier.duplicateCalls.isEmpty())
+        assertEquals(listOf(key), dismissedKeys)
+    }
+
+    @Test
+    fun exactRedeliveryDoesNotDismissWhenPriorNotificationIsStillPending() = runTest {
+        storage.monitoredApps[BANK_PACKAGE] = monitoredApp(packageName = BANK_PACKAGE)
+        storage.rules += sampleRule(
+            id = 10L,
+            messageRegex = """Paid (?<amount>[0-9.,]+) EUR at (?<merchant>.+)""",
+            payeeTemplate = "{{merchant}}",
+            ynabAccountId = "acc-checking",
+            ynabAccountName = "Checking",
+            dismissAfterImport = true,
+        )
+        val key = "0|$BANK_PACKAGE|42|null|10001"
+        val payload = samplePayload(
+            title = "Card payment",
+            text = "Paid 2,35 EUR at K-Market",
+            postTime = 1_700_000_000_000L,
+            receivedAt = 1_700_000_000_000L,
+        )
+
+        val first = processor.processIncomingNotification(payload = payload, notificationKey = key)
+        assertTrue(first is ProcessOutcome.Scheduled)
+
+        val redelivery = processor.processIncomingNotification(
+            payload = payload.copy(receivedAt = 1_700_000_010_000L),
+            notificationKey = key,
+            suppressUnchangedUpdate = false,
+        )
+
+        assertEquals(ProcessOutcome.FilteredOut, redelivery)
+        assertTrue(dismissedKeys.isEmpty())
     }
 
     @Test
@@ -480,6 +671,7 @@ class NotificationProcessorTest {
         memoTemplate: String = "",
         ynabAccountId: String? = "acc-1",
         ynabAccountName: String? = "Checking",
+        dismissAfterImport: Boolean = false,
     ) = ParsingRuleEntity(
         id = id,
         packageName = packageName,
@@ -494,6 +686,7 @@ class NotificationProcessorTest {
         memoTemplate = memoTemplate,
         ynabAccountId = ynabAccountId,
         ynabAccountName = ynabAccountName,
+        dismissAfterImport = dismissAfterImport,
         createdAt = 1_700_000_000_000L,
         updatedAt = 1_700_000_000_000L,
     )
@@ -529,6 +722,9 @@ class NotificationProcessorTest {
         override suspend fun getEnabledRulesForPackage(packageName: String): List<ParsingRuleEntity> =
             rules.filter { it.packageName == packageName && it.enabled }
                 .sortedWith(compareBy({ it.priority }, { it.id }))
+
+        override suspend fun getRuleById(id: Long): ParsingRuleEntity? =
+            rules.firstOrNull { it.id == id }
 
         override suspend fun getNotificationById(id: Long): RecordedNotificationEntity? =
             notifications[id]

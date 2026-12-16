@@ -9,6 +9,7 @@ import fi.esamatti.notification2ynab.data.model.PayloadJson
 import fi.esamatti.notification2ynab.data.repository.AppRepository
 import fi.esamatti.notification2ynab.data.settings.SettingsStore
 import fi.esamatti.notification2ynab.service.FeedbackNotifier
+import fi.esamatti.notification2ynab.service.NotificationDismissBus
 import fi.esamatti.notification2ynab.worker.ImportScheduler
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -24,6 +25,9 @@ interface NotificationStorage {
 
     /** Returns enabled parsing rules for [packageName] ordered by `priority ASC, id ASC`. */
     suspend fun getEnabledRulesForPackage(packageName: String): List<ParsingRuleEntity>
+
+    /** Loads a parsing rule by primary key [id], or `null` if it no longer exists. */
+    suspend fun getRuleById(id: Long): ParsingRuleEntity?
 
     /** Loads a previously recorded notification by primary key [id], or `null` if missing. */
     suspend fun getNotificationById(id: Long): RecordedNotificationEntity?
@@ -65,6 +69,9 @@ class RepositoryNotificationStorage(
 
     override suspend fun getEnabledRulesForPackage(packageName: String): List<ParsingRuleEntity> =
         repository.getEnabledRulesForPackage(packageName)
+
+    override suspend fun getRuleById(id: Long): ParsingRuleEntity? =
+        repository.getRuleById(id)
 
     override suspend fun getNotificationById(id: Long): RecordedNotificationEntity? =
         repository.getNotificationById(id)
@@ -150,6 +157,7 @@ class NotificationProcessor(
     private val importScheduler: ImportScheduler,
     private val feedbackNotifier: FeedbackNotifier,
     private val zoneId: ZoneId = ZoneId.systemDefault(),
+    private val onDismissNotification: (String) -> Unit = NotificationDismissBus::requestDismiss,
 ) {
     private val processingMutex = Mutex()
 
@@ -160,12 +168,14 @@ class NotificationProcessor(
         importScheduler: ImportScheduler,
         feedbackNotifier: FeedbackNotifier,
         zoneId: ZoneId = ZoneId.systemDefault(),
+        onDismissNotification: (String) -> Unit = NotificationDismissBus::requestDismiss,
     ) : this(
         storage = RepositoryNotificationStorage(repository),
         settingsStore = settingsStore,
         importScheduler = importScheduler,
         feedbackNotifier = feedbackNotifier,
         zoneId = zoneId,
+        onDismissNotification = onDismissNotification,
     )
 
     /**
@@ -180,16 +190,20 @@ class NotificationProcessor(
      * synthetic test notifications.
      *
      * When [isTest] is `false` and [notificationKey] matches the latest recorded non-test
-     * notification with identical `(packageName, title, text, bigText)`, the callback is treated
-     * as an Android in-place notification refresh and silently dropped as
-     * [ProcessOutcome.FilteredOut]. Callers pass [suppressUnchangedUpdate] = `false` when the key
-     * is not currently active (removed since its last post, or unknown after a restart), because a
-     * reused key then carries a new notification (for example a second identical payment) rather
-     * than a refresh.
+     * notification with identical `(packageName, title, text, bigText)`:
+     * - If [suppressUnchangedUpdate] is `true` (key is still active), the callback is treated as
+     *   an Android in-place refresh and silently dropped as [ProcessOutcome.FilteredOut].
+     * - If [suppressUnchangedUpdate] is `false` (key was removed/dismissed, or unknown after a
+     *   restart) and `payload.postTime > 0` matches the recorded row's `postTime`, the callback is
+     *   treated as an exact OS/app re-delivery of the same notification and dropped as
+     *   [ProcessOutcome.FilteredOut] (re-dismissing the notification if the prior row was already
+     *   `IMPORTED` or `DUPLICATE` under a rule with `dismissAfterImport`). A genuinely new payment
+     *   reusing the key has a different `postTime` and is processed normally.
      *
      * When [ignoreDuplicates] is `true` and `settings.duplicateWindowSeconds > 0`, a matched
      * transaction whose `(accountId, amountMilliunits, payee)` already exists in the window is
-     * recorded as [NotificationStatus.DUPLICATE] instead of being scheduled.
+     * recorded as [NotificationStatus.DUPLICATE] instead of being scheduled, and its source
+     * notification is dismissed if the matched rule has `dismissAfterImport` enabled.
      */
     suspend fun processIncomingNotification(
         payload: NotificationPayload,
@@ -209,10 +223,26 @@ class NotificationProcessor(
             if (monitoredApp.ignoreGroupSummary && payload.isGroupSummary) {
                 return@withLock ProcessOutcome.FilteredOut
             }
-            if (suppressUnchangedUpdate && !notificationKey.isNullOrBlank()) {
+            if (!notificationKey.isNullOrBlank()) {
                 val latestForKey = storage.findLatestByNotificationKey(notificationKey)
                 if (latestForKey != null && latestForKey.hasSameContentAs(payload)) {
-                    return@withLock ProcessOutcome.FilteredOut
+                    val isExactRedelivery =
+                        !suppressUnchangedUpdate &&
+                            payload.postTime > 0L &&
+                            latestForKey.postTime == payload.postTime
+                    if (suppressUnchangedUpdate || isExactRedelivery) {
+                        if (
+                            isExactRedelivery &&
+                            (latestForKey.status == NotificationStatus.IMPORTED ||
+                                latestForKey.status == NotificationStatus.DUPLICATE)
+                        ) {
+                            val rule = latestForKey.matchedRuleId?.let { storage.getRuleById(it) }
+                            if (rule?.dismissAfterImport == true) {
+                                onDismissNotification(notificationKey)
+                            }
+                        }
+                        return@withLock ProcessOutcome.FilteredOut
+                    }
                 }
             }
         }
@@ -385,6 +415,13 @@ class NotificationProcessor(
                                 errorMessage = null,
                             ),
                         )
+                        if (
+                            matchResult.rule.dismissAfterImport &&
+                            !recorded.notificationKey.isNullOrBlank() &&
+                            !recorded.isTest
+                        ) {
+                            onDismissNotification(recorded.notificationKey)
+                        }
                         feedbackNotifier.notifyDuplicate(
                             notificationId = recorded.id,
                             payee = tx.payeeName,
