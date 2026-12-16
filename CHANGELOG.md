@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.7.0
+
+_2026-12-16_
+
+### Features
+
+- Restyled the app with a YNAB-inspired dark palette, rounder cards, bolder headings, and app icons in Rules and History.
+- History entries and rule editor test cards now group fields into labeled Notification and YNAB transaction sections, show the matched rule name, and include a heading and hint for template variables.
+- History cards now have a direct "Open in web app" button when a custom transaction URL template is configured in Settings.
+- Added 10m and 15m presets for the duplicate suppression window in Settings and increased the default window for new installs to 5 minutes.
+
+### Fixes
+
+- Rules with "Dismiss notification after import" enabled now also dismiss the source notification when a matching notification is ignored as a duplicate.
+- Exact re-deliveries of previously dismissed notifications (same key, content and post time) are now silently ignored instead of being recorded as duplicates, and are re-dismissed if their rule has auto-dismiss enabled.
+
 ## v0.6.0
 
 _2026-12-05_
