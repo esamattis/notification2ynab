@@ -114,6 +114,16 @@ fun HistoryScreen(
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val openUrl: (String) -> Unit = remember(context, onShowSnackbar) {
+        { url ->
+            val opened = runCatching {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            }.isSuccess
+            if (!opened) {
+                onShowSnackbar("Could not open URL in a browser.")
+            }
+        }
+    }
     var selectedEntryId by remember { mutableStateOf<Long?>(null) }
     var confirmYnabDeleteForId by remember { mutableStateOf<Long?>(null) }
 
@@ -320,6 +330,8 @@ fun HistoryScreen(
                         entry = entry,
                         isSelectionMode = uiState.isSelectionMode,
                         isSelected = entry.id in uiState.selectedIds,
+                        transactionUrl = viewModel.renderTransactionUrl(entry),
+                        onOpenUrl = openUrl,
                         onClick = {
                             if (uiState.isSelectionMode) {
                                 viewModel.toggleSelection(entry.id)
@@ -349,14 +361,7 @@ fun HistoryScreen(
                 isRetrying = isRetrying,
                 isDeletingFromYnab = isDeletingFromYnab,
                 onDeleteFromYnab = { confirmYnabDeleteForId = selectedEntry.id },
-                onOpenUrl = { url ->
-                    val opened = runCatching {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                    }.isSuccess
-                    if (!opened) {
-                        onShowSnackbar("Could not open URL in a browser.")
-                    }
-                },
+                onOpenUrl = openUrl,
                 onRetry = { viewModel.retryNotification(selectedEntry.id) },
                 onCreateRule = {
                     val pkg = selectedEntry.packageName
@@ -543,6 +548,8 @@ private fun HistoryEntryCard(
     entry: RecordedNotificationEntity,
     isSelectionMode: Boolean,
     isSelected: Boolean,
+    transactionUrl: String?,
+    onOpenUrl: (String) -> Unit,
     onClick: () -> Unit,
 ) {
     val message = entry.effectiveMessage()
@@ -676,6 +683,22 @@ private fun HistoryEntryCard(
                     if (!entry.ynabCategoryName.isNullOrBlank()) {
                         LabeledValue(label = "Category", value = entry.ynabCategoryName, maxLines = 1)
                     }
+                }
+            }
+
+            // Direct link to the transaction in the user's configured web app (Settings URL template).
+            if (transactionUrl != null && !isSelectionMode) {
+                FilledTonalButton(
+                    onClick = { onOpenUrl(transactionUrl) },
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Open in web app")
                 }
             }
 
