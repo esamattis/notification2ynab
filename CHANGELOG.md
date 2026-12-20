@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.7.1
+
+_2026-12-20_
+
+### Fixes
+
+- Notifications that an app posts again for the same transaction, such as Google Wallet re-posting earlier payments when a new one arrives, are now ignored as duplicates for 24 hours when the amount is the same, even if the merchant name changed or the duplicate window has passed. A changed amount is still imported, and a re-post of a transaction you deleted from YNAB does not bring it back. Turning the duplicate window Off also turns this check off.
+- The "Duplicate ignored" notification's web link now opens the original transaction in the right account.
+
 ## v0.7.0
 
 _2026-12-16_
