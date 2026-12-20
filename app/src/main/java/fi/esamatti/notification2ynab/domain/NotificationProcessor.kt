@@ -56,6 +56,19 @@ interface NotificationStorage {
         sinceTimestamp: Long,
         excludeId: Long,
     ): RecordedNotificationEntity?
+
+    /**
+     * Finds the most recent non-test notification recorded under the same Android
+     * [notificationKey] with the same [amountMilliunits], received at or after [sinceTimestamp]
+     * (excluding row [excludeId]), whose status is `IMPORTED`, `PENDING`, `RETRYING`,
+     * `DUPLICATE`, or `DELETED`.
+     */
+    suspend fun findRecentByNotificationKey(
+        notificationKey: String,
+        amountMilliunits: Long,
+        sinceTimestamp: Long,
+        excludeId: Long,
+    ): RecordedNotificationEntity?
 }
 
 /**
@@ -100,6 +113,19 @@ class RepositoryNotificationStorage(
             sinceTimestamp = sinceTimestamp,
             excludeId = excludeId,
         )
+
+    override suspend fun findRecentByNotificationKey(
+        notificationKey: String,
+        amountMilliunits: Long,
+        sinceTimestamp: Long,
+        excludeId: Long,
+    ): RecordedNotificationEntity? =
+        repository.findRecentNotificationByKey(
+            notificationKey = notificationKey,
+            amountMilliunits = amountMilliunits,
+            sinceTimestamp = sinceTimestamp,
+            excludeId = excludeId,
+        )
 }
 
 /**
@@ -124,7 +150,11 @@ sealed interface ProcessOutcome {
         val reason: String,
     ) : ProcessOutcome
 
-    /** A matching transaction was already imported or queued within the duplicate window. */
+    /**
+     * The transaction repeats one already imported or queued: either a re-post under the same
+     * notification key with the same amount, or the same account, amount, and payee within the
+     * duplicate window.
+     */
     data class Duplicate(
         val notificationId: Long,
         val duplicateOfId: Long,
@@ -200,10 +230,21 @@ class NotificationProcessor(
      *   `IMPORTED` or `DUPLICATE` under a rule with `dismissAfterImport`). A genuinely new payment
      *   reusing the key has a different `postTime` and is processed normally.
      *
-     * When [ignoreDuplicates] is `true` and `settings.duplicateWindowSeconds > 0`, a matched
-     * transaction whose `(accountId, amountMilliunits, payee)` already exists in the window is
-     * recorded as [NotificationStatus.DUPLICATE] instead of being scheduled, and its source
-     * notification is dismissed if the matched rule has `dismissAfterImport` enabled.
+     * When [ignoreDuplicates] is `true` and `settings.duplicateWindowSeconds > 0` (duplicate
+     * detection not turned off), a matched non-test transaction is recorded as
+     * [NotificationStatus.DUPLICATE] instead of being scheduled when either:
+     * - **Same notification key:** a row with the same [notificationKey] and the same parsed
+     *   amount was imported, queued, suppressed as a duplicate, or deleted from YNAB within
+     *   `max(KEY_REPEAT_WINDOW_MILLIS, duplicateWindowSeconds)`. This catches apps (for example
+     *   Google Wallet) that re-post an old transaction notification under the same key with a new
+     *   `postTime`, minutes to an hour later, sometimes with a renamed merchant. Payee and text
+     *   are ignored; a changed amount is imported normally.
+     * - **Same transaction:** `(accountId, amountMilliunits, payee)` was imported or queued within
+     *   `duplicateWindowSeconds`, which covers apps without stable keys and the same payment
+     *   reported by two notifications.
+     *
+     * A suppressed duplicate dismisses its source notification if the matched rule has
+     * `dismissAfterImport` enabled, and posts duplicate feedback linking to the original import.
      */
     suspend fun processIncomingNotification(
         payload: NotificationPayload,
@@ -273,6 +314,30 @@ class NotificationProcessor(
             checkDuplicates = ignoreDuplicates,
             persistUnmatchedReset = false,
         )
+    }
+
+    /**
+     * Returns the original import that [recorded] repeats under the same notification key and
+     * [amountMilliunits] within [windowMillis], or `null`. Test rows and rows without a key never
+     * match. When the newest match is itself a [NotificationStatus.DUPLICATE], its `duplicateOfId`
+     * is followed so the new row and its feedback point at the original import (falling back to
+     * the duplicate row if the original no longer exists).
+     */
+    private suspend fun findKeyRepeat(
+        recorded: RecordedNotificationEntity,
+        amountMilliunits: Long,
+        windowMillis: Long,
+    ): RecordedNotificationEntity? {
+        val key = recorded.notificationKey
+        if (recorded.isTest || key.isNullOrBlank()) return null
+        val match = storage.findRecentByNotificationKey(
+            notificationKey = key,
+            amountMilliunits = amountMilliunits,
+            sinceTimestamp = (recorded.receivedAt - windowMillis).coerceAtLeast(0L),
+            excludeId = recorded.id,
+        ) ?: return null
+        if (match.status != NotificationStatus.DUPLICATE) return match
+        return match.duplicateOfId?.let { storage.getNotificationById(it) } ?: match
     }
 
     private fun RecordedNotificationEntity.hasSameContentAs(payload: NotificationPayload): Boolean =
@@ -391,13 +456,16 @@ class NotificationProcessor(
 
                 val settings = settingsStore.current()
                 if (checkDuplicates && settings.duplicateWindowSeconds > 0) {
-                    val sinceTimestamp = (recorded.receivedAt - settings.duplicateWindowSeconds * 1000L)
-                        .coerceAtLeast(0L)
-                    val duplicate = storage.findRecentDuplicate(
+                    val windowMillis = settings.duplicateWindowSeconds * 1000L
+                    val duplicate = findKeyRepeat(
+                        recorded = recorded,
+                        amountMilliunits = tx.amountMilliunits,
+                        windowMillis = maxOf(KEY_REPEAT_WINDOW_MILLIS, windowMillis),
+                    ) ?: storage.findRecentDuplicate(
                         accountId = accountId,
                         amountMilliunits = tx.amountMilliunits,
                         payee = tx.payeeName,
-                        sinceTimestamp = sinceTimestamp,
+                        sinceTimestamp = (recorded.receivedAt - windowMillis).coerceAtLeast(0L),
                         excludeId = recorded.id,
                     )
                     if (duplicate != null) {
@@ -426,8 +494,9 @@ class NotificationProcessor(
                             notificationId = recorded.id,
                             payee = tx.payeeName,
                             amountMilliunits = tx.amountMilliunits,
-                            originalTransactionId = duplicate.ynabTransactionId,
-                            accountId = accountId,
+                            originalTransactionId = duplicate.ynabTransactionId
+                                .takeIf { duplicate.status != NotificationStatus.DELETED },
+                            accountId = duplicate.ynabAccountId ?: accountId,
                             planId = settings.ynabPlanId,
                         )
                         return ProcessOutcome.Duplicate(
@@ -458,5 +527,15 @@ class NotificationProcessor(
                 )
             }
         }
+    }
+
+    companion object {
+        /**
+         * Minimum look-back for the same-notification-key repeat check (24 hours). Long enough for
+         * Google Wallet's re-posts (seen up to ~50 minutes after the original), short enough that a
+         * notification key reused much later (for example after an app's ID counter resets) is
+         * treated as a new payment.
+         */
+        const val KEY_REPEAT_WINDOW_MILLIS: Long = 24L * 60L * 60L * 1000L
     }
 }

@@ -645,6 +645,201 @@ class NotificationProcessorTest {
         assertNull(updated.errorMessage)
     }
 
+    @Test
+    fun suppressesRepostUnderSameKeyWithNewPostTimeAndRenamedPayee() = runTest {
+        setUpKeyRepeatRule(dismissAfterImport = true)
+        val originalId = insertImportedKeyRow(key = WALLET_KEY, payee = "Titityy", receivedAt = T0)
+
+        val outcome = processor.processIncomingNotification(
+            payload = samplePayload(
+                text = "Paid 39,99 EUR at Lankakauppa Titityy",
+                postTime = T0 + 50 * MINUTE,
+                receivedAt = T0 + 50 * MINUTE,
+            ),
+            notificationKey = WALLET_KEY,
+            suppressUnchangedUpdate = false,
+        )
+
+        assertTrue(outcome is ProcessOutcome.Duplicate)
+        outcome as ProcessOutcome.Duplicate
+        assertEquals(originalId, outcome.duplicateOfId)
+        val saved = storage.getNotificationById(outcome.notificationId)!!
+        assertEquals(NotificationStatus.DUPLICATE, saved.status)
+        assertEquals(originalId, saved.duplicateOfId)
+        assertTrue(scheduler.scheduledIds.isEmpty())
+        assertEquals(listOf(WALLET_KEY), dismissedKeys)
+        assertEquals("ynab-tx-original", notifier.duplicateCalls.single().originalTransactionId)
+    }
+
+    @Test
+    fun repeatedRepostUnderSameKeyPointsAtOriginalImport() = runTest {
+        setUpKeyRepeatRule()
+        val originalId = insertImportedKeyRow(key = WALLET_KEY, payee = "Titityy", receivedAt = T0)
+
+        val first = processor.processIncomingNotification(
+            payload = samplePayload(
+                text = "Paid 39,99 EUR at Titityy",
+                postTime = T0 + 40 * MINUTE,
+                receivedAt = T0 + 40 * MINUTE,
+            ),
+            notificationKey = WALLET_KEY,
+            suppressUnchangedUpdate = false,
+        )
+        val second = processor.processIncomingNotification(
+            payload = samplePayload(
+                text = "Paid 39,99 EUR at Titityy",
+                postTime = T0 + 45 * MINUTE,
+                receivedAt = T0 + 45 * MINUTE,
+            ),
+            notificationKey = WALLET_KEY,
+            suppressUnchangedUpdate = false,
+        )
+
+        assertEquals(originalId, (first as ProcessOutcome.Duplicate).duplicateOfId)
+        assertEquals(originalId, (second as ProcessOutcome.Duplicate).duplicateOfId)
+        assertEquals(
+            listOf("ynab-tx-original", "ynab-tx-original"),
+            notifier.duplicateCalls.map { it.originalTransactionId },
+        )
+    }
+
+    @Test
+    fun importsRepostUnderSameKeyWhenAmountDiffers() = runTest {
+        setUpKeyRepeatRule()
+        insertImportedKeyRow(key = WALLET_KEY, payee = "Titityy", receivedAt = T0)
+
+        val outcome = processor.processIncomingNotification(
+            payload = samplePayload(
+                text = "Paid 42,00 EUR at Titityy",
+                postTime = T0 + 30 * MINUTE,
+                receivedAt = T0 + 30 * MINUTE,
+            ),
+            notificationKey = WALLET_KEY,
+            suppressUnchangedUpdate = false,
+        )
+
+        assertTrue(outcome is ProcessOutcome.Scheduled)
+    }
+
+    @Test
+    fun importsSameKeyAgainAfterKeyRepeatWindow() = runTest {
+        setUpKeyRepeatRule()
+        insertImportedKeyRow(key = WALLET_KEY, payee = "Titityy", receivedAt = T0)
+
+        val outcome = processor.processIncomingNotification(
+            payload = samplePayload(
+                text = "Paid 39,99 EUR at Titityy",
+                postTime = T0 + NotificationProcessor.KEY_REPEAT_WINDOW_MILLIS + MINUTE,
+                receivedAt = T0 + NotificationProcessor.KEY_REPEAT_WINDOW_MILLIS + MINUTE,
+            ),
+            notificationKey = WALLET_KEY,
+            suppressUnchangedUpdate = false,
+        )
+
+        assertTrue(outcome is ProcessOutcome.Scheduled)
+    }
+
+    @Test
+    fun importsSameAmountUnderDifferentKeyOutsideDuplicateWindow() = runTest {
+        setUpKeyRepeatRule()
+        insertImportedKeyRow(key = WALLET_KEY, payee = "Titityy", receivedAt = T0)
+
+        val outcome = processor.processIncomingNotification(
+            payload = samplePayload(
+                text = "Paid 39,99 EUR at Titityy",
+                postTime = T0 + 30 * MINUTE,
+                receivedAt = T0 + 30 * MINUTE,
+            ),
+            notificationKey = "0|$BANK_PACKAGE|1001|999|10370",
+            suppressUnchangedUpdate = false,
+        )
+
+        assertTrue(outcome is ProcessOutcome.Scheduled)
+    }
+
+    @Test
+    fun suppressesRepostOfDeletedImportWithoutLinkingDeletedTransaction() = runTest {
+        setUpKeyRepeatRule()
+        val originalId = insertImportedKeyRow(
+            key = WALLET_KEY,
+            payee = "Titityy",
+            receivedAt = T0,
+            status = NotificationStatus.DELETED,
+        )
+
+        val outcome = processor.processIncomingNotification(
+            payload = samplePayload(
+                text = "Paid 39,99 EUR at Titityy",
+                postTime = T0 + 10 * MINUTE,
+                receivedAt = T0 + 10 * MINUTE,
+            ),
+            notificationKey = WALLET_KEY,
+            suppressUnchangedUpdate = false,
+        )
+
+        assertEquals(originalId, (outcome as ProcessOutcome.Duplicate).duplicateOfId)
+        assertEquals(null, notifier.duplicateCalls.single().originalTransactionId)
+    }
+
+    @Test
+    fun keyRepeatCheckIsSkippedWhenDuplicateDetectionIsOff() = runTest {
+        settingsStore.update { it.copy(duplicateWindowSeconds = 0) }
+        setUpKeyRepeatRule()
+        insertImportedKeyRow(key = WALLET_KEY, payee = "Titityy", receivedAt = T0)
+
+        val outcome = processor.processIncomingNotification(
+            payload = samplePayload(
+                text = "Paid 39,99 EUR at Titityy",
+                postTime = T0 + 10 * MINUTE,
+                receivedAt = T0 + 10 * MINUTE,
+            ),
+            notificationKey = WALLET_KEY,
+            suppressUnchangedUpdate = false,
+        )
+
+        assertTrue(outcome is ProcessOutcome.Scheduled)
+    }
+
+    private fun setUpKeyRepeatRule(dismissAfterImport: Boolean = false) {
+        storage.monitoredApps[BANK_PACKAGE] = monitoredApp(packageName = BANK_PACKAGE)
+        storage.rules += sampleRule(
+            id = 10L,
+            messageRegex = """Paid (?<amount>[0-9.,]+) EUR at (?<merchant>.+)""",
+            payeeTemplate = "{{merchant}}",
+            ynabAccountId = "acc-checking",
+            ynabAccountName = "Checking",
+            dismissAfterImport = dismissAfterImport,
+        )
+    }
+
+    private suspend fun insertImportedKeyRow(
+        key: String,
+        payee: String,
+        receivedAt: Long,
+        status: NotificationStatus = NotificationStatus.IMPORTED,
+    ): Long = storage.insertNotification(
+        RecordedNotificationEntity(
+            packageName = BANK_PACKAGE,
+            appName = "My Bank",
+            title = "Card payment",
+            text = "Paid 39,99 EUR at $payee",
+            bigText = null,
+            payloadJson = "{}",
+            notificationKey = key,
+            postTime = receivedAt,
+            receivedAt = receivedAt,
+            status = status,
+            matchedRuleId = 10L,
+            matchedRuleName = "Rule 10",
+            parsedAmountMilliunits = -39990L,
+            parsedPayee = payee,
+            ynabAccountId = "acc-checking",
+            ynabAccountName = "Checking",
+            ynabTransactionId = "ynab-tx-original",
+            isTest = false,
+        ),
+    )
+
     private fun monitoredApp(
         packageName: String,
         enabled: Boolean = true,
@@ -766,6 +961,29 @@ class NotificationProcessorTest {
                         it.id != excludeId
                 }
                 .maxWithOrNull(compareBy({ it.receivedAt }, { it.id }))
+
+        override suspend fun findRecentByNotificationKey(
+            notificationKey: String,
+            amountMilliunits: Long,
+            sinceTimestamp: Long,
+            excludeId: Long,
+        ): RecordedNotificationEntity? =
+            notifications.values
+                .filter {
+                    !it.isTest &&
+                        it.notificationKey == notificationKey &&
+                        it.status in setOf(
+                            NotificationStatus.IMPORTED,
+                            NotificationStatus.PENDING,
+                            NotificationStatus.RETRYING,
+                            NotificationStatus.DUPLICATE,
+                            NotificationStatus.DELETED,
+                        ) &&
+                        it.parsedAmountMilliunits == amountMilliunits &&
+                        it.receivedAt >= sinceTimestamp &&
+                        it.id != excludeId
+                }
+                .maxWithOrNull(compareBy({ it.receivedAt }, { it.id }))
     }
 
     private class FakeSettingsStore(initial: AppSettings) : SettingsStore {
@@ -841,5 +1059,8 @@ class NotificationProcessorTest {
 
     companion object {
         private const val BANK_PACKAGE = "fi.example.bank"
+        private const val WALLET_KEY = "0|$BANK_PACKAGE|1001|1393011354|10370"
+        private const val T0 = 1_700_000_000_000L
+        private const val MINUTE = 60_000L
     }
 }

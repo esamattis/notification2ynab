@@ -122,6 +122,12 @@ class YnabTransactionDeleterTest {
             sinceTimestamp: Long,
             excludeId: Long,
         ): RecordedNotificationEntity? = null
+        override suspend fun findRecentByNotificationKey(
+            notificationKey: String,
+            amountMilliunits: Long,
+            sinceTimestamp: Long,
+            excludeId: Long,
+        ): RecordedNotificationEntity? = null
     }
 
     private class FakeApi : YnabApiClient {

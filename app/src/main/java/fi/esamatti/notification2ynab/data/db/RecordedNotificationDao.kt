@@ -117,6 +117,36 @@ interface RecordedNotificationDao {
         excludeId: Long = -1L,
     ): RecordedNotificationEntity?
 
+    /**
+     * Finds the newest non-test notification recorded under the same Android [notificationKey]
+     * with the same [amountMilliunits] at or after [sinceTimestamp], excluding row [excludeId],
+     * whose transaction was sent to YNAB or is on its way there (`IMPORTED`, `PENDING`,
+     * `RETRYING`), was already suppressed as a repeat (`DUPLICATE`), or was deleted from YNAB by
+     * the user (`DELETED`, so a re-post cannot bring back a transaction the user removed).
+     *
+     * Used to catch apps such as Google Wallet that re-post the same notification (same key, new
+     * `postTime`, sometimes a renamed merchant) long after the original.
+     */
+    @Query(
+        """
+        SELECT * FROM recorded_notifications
+        WHERE isTest = 0
+          AND notificationKey = :notificationKey
+          AND status IN ('IMPORTED', 'PENDING', 'RETRYING', 'DUPLICATE', 'DELETED')
+          AND parsedAmountMilliunits = :amountMilliunits
+          AND receivedAt >= :sinceTimestamp
+          AND id != :excludeId
+        ORDER BY receivedAt DESC, id DESC
+        LIMIT 1
+        """
+    )
+    suspend fun findRecentByNotificationKey(
+        notificationKey: String,
+        amountMilliunits: Long,
+        sinceTimestamp: Long,
+        excludeId: Long = -1L,
+    ): RecordedNotificationEntity?
+
     @Insert
     suspend fun insert(entity: RecordedNotificationEntity): Long
 

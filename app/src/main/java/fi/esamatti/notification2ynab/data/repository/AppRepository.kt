@@ -191,6 +191,24 @@ class AppRepository(
             excludeId = excludeId,
         )
 
+    /**
+     * Returns the newest non-test row recorded under [notificationKey] with [amountMilliunits]
+     * since [sinceTimestamp] that already reached YNAB (or was suppressed or deleted), if any.
+     * See [fi.esamatti.notification2ynab.data.db.RecordedNotificationDao.findRecentByNotificationKey].
+     */
+    suspend fun findRecentNotificationByKey(
+        notificationKey: String,
+        amountMilliunits: Long,
+        sinceTimestamp: Long,
+        excludeId: Long = -1L,
+    ): RecordedNotificationEntity? =
+        recordedNotificationDao.findRecentByNotificationKey(
+            notificationKey = notificationKey,
+            amountMilliunits = amountMilliunits,
+            sinceTimestamp = sinceTimestamp,
+            excludeId = excludeId,
+        )
+
     suspend fun insertNotification(entity: RecordedNotificationEntity): Long =
         recordedNotificationDao.insert(entity)
 
